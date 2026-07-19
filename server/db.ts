@@ -1,11 +1,10 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users } from "../drizzle/schema";
+import { chapters, InsertChapter, InsertProject, prompts, projects, users, InsertUser } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
 
-// Lazily create the drizzle instance so local tooling can run without a DB.
 export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
     try {
@@ -17,6 +16,8 @@ export async function getDb() {
   }
   return _db;
 }
+
+// ─── User queries ───
 
 export async function upsertUser(user: InsertUser): Promise<void> {
   if (!user.openId) {
@@ -89,4 +90,92 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// TODO: add feature queries here as your schema grows.
+// ─── Project queries ───
+
+export async function getProjectsByUserId(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(projects).where(eq(projects.userId, userId));
+}
+
+export async function getProjectById(id: number, userId: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(projects).where(and(eq(projects.id, id), eq(projects.userId, userId))).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function createProject(project: InsertProject) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(projects).values(project);
+  const insertId = (result as any)[0]?.insertId;
+  return getProjectById(insertId, project.userId);
+}
+
+export async function updateProject(id: number, userId: number, updates: { title?: string; recipientName?: string; status?: string }) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const setValues: Record<string, unknown> = {};
+  if (updates.title !== undefined) setValues.title = updates.title;
+  if (updates.recipientName !== undefined) setValues.recipientName = updates.recipientName;
+  if (updates.status !== undefined) setValues.status = updates.status;
+  if (Object.keys(setValues).length === 0) return getProjectById(id, userId);
+  await db.update(projects).set(setValues).where(and(eq(projects.id, id), eq(projects.userId, userId)));
+  return getProjectById(id, userId);
+}
+
+export async function deleteProject(id: number, userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  // Delete all chapters belonging to this project first
+  const projectChapters = await getChaptersByProjectId(id);
+  for (const ch of projectChapters) {
+    await db.delete(chapters).where(eq(chapters.id, ch.id));
+  }
+  await db.delete(projects).where(and(eq(projects.id, id), eq(projects.userId, userId)));
+}
+
+// ─── Chapter queries ───
+
+export async function getChaptersByProjectId(projectId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(chapters).where(eq(chapters.projectId, projectId));
+}
+
+export async function getChapterById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(chapters).where(eq(chapters.id, id)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function createChapter(chapter: InsertChapter) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(chapters).values(chapter);
+  const insertId = (result as any)[0]?.insertId;
+  return getChapterById(insertId);
+}
+
+export async function updateChapter(id: number, updates: Partial<InsertChapter>) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(chapters).set(updates).where(eq(chapters.id, id));
+  return getChapterById(id);
+}
+
+export async function deleteChapter(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(chapters).where(eq(chapters.id, id));
+}
+
+// ─── Prompt queries ───
+
+export async function getAllPrompts() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(prompts);
+}

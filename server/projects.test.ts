@@ -1,0 +1,250 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { appRouter } from "./routers";
+import type { TrpcContext } from "./_core/context";
+
+// Mock the database module
+vi.mock("./db", () => ({
+  getProjectsByUserId: vi.fn().mockResolvedValue([
+    {
+      id: 1,
+      userId: 1,
+      title: "Grandma's Stories",
+      recipientName: "Rosemary Johnson",
+      status: "draft",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+  ]),
+  getProjectById: vi.fn().mockResolvedValue({
+    id: 1,
+    userId: 1,
+    title: "Grandma's Stories",
+    recipientName: "Rosemary Johnson",
+    status: "draft",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }),
+  createProject: vi.fn().mockResolvedValue({
+    id: 2,
+    userId: 1,
+    title: "New Book",
+    recipientName: "Grandpa Joe",
+    status: "draft",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }),
+  getChaptersByProjectId: vi.fn().mockResolvedValue([
+    {
+      id: 1,
+      projectId: 1,
+      slotNumber: 1,
+      promptText: "What is your earliest childhood memory?",
+      photoUrl: null,
+      photoKey: null,
+      mediaUrl: null,
+      mediaKey: null,
+      mediaType: null,
+      durationSeconds: null,
+      qrCodeUrl: null,
+      qrCodeKey: null,
+      status: "empty",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+  ]),
+  getChapterById: vi.fn().mockResolvedValue({
+    id: 1,
+    projectId: 1,
+    slotNumber: 1,
+    promptText: "What is your earliest childhood memory?",
+    photoUrl: null,
+    photoKey: null,
+    mediaUrl: null,
+    mediaKey: null,
+    mediaType: null,
+    durationSeconds: null,
+    qrCodeUrl: null,
+    qrCodeKey: null,
+    status: "empty",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }),
+  createChapter: vi.fn().mockResolvedValue({
+    id: 2,
+    projectId: 1,
+    slotNumber: 2,
+    promptText: "Tell me about the house you grew up in.",
+    photoUrl: null,
+    photoKey: null,
+    mediaUrl: null,
+    mediaKey: null,
+    mediaType: null,
+    durationSeconds: null,
+    qrCodeUrl: null,
+    qrCodeKey: null,
+    status: "empty",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }),
+  updateChapter: vi.fn().mockResolvedValue({
+    id: 1,
+    projectId: 1,
+    slotNumber: 1,
+    promptText: "What is your earliest childhood memory?",
+    photoUrl: "/manus-storage/test-photo.jpg",
+    photoKey: "test-photo.jpg",
+    mediaUrl: null,
+    mediaKey: null,
+    mediaType: null,
+    durationSeconds: null,
+    qrCodeUrl: null,
+    qrCodeKey: null,
+    status: "photo_only",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }),
+  getAllPrompts: vi.fn().mockResolvedValue([
+    { id: 1, text: "What is your earliest childhood memory?", category: "Childhood", sortOrder: 1 },
+    { id: 2, text: "Tell me about the house you grew up in.", category: "Childhood", sortOrder: 2 },
+  ]),
+  updateProject: vi.fn().mockResolvedValue({
+    id: 1,
+    userId: 1,
+    title: "Updated Title",
+    recipientName: "Rosemary Johnson",
+    status: "recording",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }),
+  deleteProject: vi.fn().mockResolvedValue(undefined),
+  deleteChapter: vi.fn().mockResolvedValue(undefined),
+}));
+
+// Mock storage
+vi.mock("./storage", () => ({
+  storagePut: vi.fn().mockResolvedValue({
+    key: "test-key",
+    url: "/manus-storage/test-key",
+  }),
+}));
+
+// Mock qrcode
+vi.mock("qrcode", () => ({
+  default: {
+    toString: vi.fn().mockResolvedValue("<svg>QR</svg>"),
+  },
+}));
+
+function createAuthContext(): { ctx: TrpcContext } {
+  const user = {
+    id: 1,
+    openId: "test-user",
+    email: "test@example.com",
+    name: "Test User",
+    loginMethod: "manus",
+    role: "user" as const,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    lastSignedIn: new Date(),
+  };
+
+  const ctx: TrpcContext = {
+    user,
+    req: {
+      protocol: "https",
+      headers: { host: "localhost:3000" },
+    } as TrpcContext["req"],
+    res: {} as TrpcContext["res"],
+  };
+
+  return { ctx };
+}
+
+describe("prompts.list", () => {
+  it("returns all prompts", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.prompts.list();
+    expect(result).toHaveLength(2);
+    expect(result[0].text).toBe("What is your earliest childhood memory?");
+  });
+});
+
+describe("projects.list", () => {
+  it("returns projects for the authenticated user", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.projects.list();
+    expect(result).toHaveLength(1);
+    expect(result[0].title).toBe("Grandma's Stories");
+  });
+});
+
+describe("projects.create", () => {
+  it("creates a new project", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.projects.create({
+      title: "New Book",
+      recipientName: "Grandpa Joe",
+    });
+    expect(result).toBeDefined();
+    expect(result?.title).toBe("New Book");
+  });
+});
+
+describe("chapters.list", () => {
+  it("returns chapters for a project", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.chapters.list({ projectId: 1 });
+    expect(result).toHaveLength(1);
+    expect(result[0].promptText).toBe("What is your earliest childhood memory?");
+  });
+});
+
+describe("chapters.create", () => {
+  it("creates a new chapter", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.chapters.create({
+      projectId: 1,
+      promptText: "Tell me about the house you grew up in.",
+      slotNumber: 2,
+    });
+    expect(result).toBeDefined();
+    expect(result?.slotNumber).toBe(2);
+  });
+});
+
+describe("projects.update", () => {
+  it("updates a project title and status", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.projects.update({
+      id: 1,
+      title: "Updated Title",
+      status: "recording",
+    });
+    expect(result).toBeDefined();
+    expect(result?.title).toBe("Updated Title");
+  });
+});
+
+describe("projects.delete", () => {
+  it("deletes a project", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.projects.delete({ id: 1 });
+    expect(result).toEqual({ success: true });
+  });
+});
+
+describe("chapters.delete", () => {
+  it("deletes a chapter", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.chapters.delete({ id: 1 });
+    expect(result).toEqual({ success: true });
+  });
+});

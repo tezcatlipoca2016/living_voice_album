@@ -1,5 +1,20 @@
 {
   "version": "7",
   "dialect": "mysql",
-  "entries": []
+  "entries": [
+    {
+      "idx": 0,
+      "version": "5",
+      "when": 1784439855046,
+      "tag": "0000_dashing_vengeance",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1784440041818,
+      "tag": "0001_lethal_rogue",
+      "breakpoints": true
+    }
+  ]
 }

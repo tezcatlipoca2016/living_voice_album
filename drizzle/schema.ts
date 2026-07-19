@@ -2,16 +2,9 @@ import { int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-or
 
 /**
  * Core user table backing auth flow.
- * Extend this file with additional tables as your product grows.
- * Columns use camelCase to match both database fields and generated types.
  */
 export const users = mysqlTable("users", {
-  /**
-   * Surrogate primary key. Auto-incremented numeric value managed by the database.
-   * Use this for relations between tables.
-   */
   id: int("id").autoincrement().primaryKey(),
-  /** Manus OAuth identifier (openId) returned from the OAuth callback. Unique per user. */
   openId: varchar("openId", { length: 64 }).notNull().unique(),
   name: text("name"),
   email: varchar("email", { length: 320 }),
@@ -25,4 +18,66 @@ export const users = mysqlTable("users", {
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 
-// TODO: Add your tables here
+/**
+ * A family legacy book project.
+ * Each user can have one or more projects, each representing a printed photo book.
+ */
+export const projects = mysqlTable("projects", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  title: varchar("title", { length: 255 }).notNull(),
+  recipientName: varchar("recipientName", { length: 255 }),
+  status: mysqlEnum("status", ["draft", "recording", "printing", "completed"]).default("draft").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type Project = typeof projects.$inferSelect;
+export type InsertProject = typeof projects.$inferInsert;
+
+/**
+ * Individual chapters within a project.
+ * Each chapter maps to a page in the printed book and contains:
+ * - An interview prompt (question for the senior)
+ * - An optional uploaded photo
+ * - An optional audio/video recording
+ * - A generated QR code linking to the recording
+ */
+export const chapters = mysqlTable("chapters", {
+  id: int("id").autoincrement().primaryKey(),
+  projectId: int("projectId").notNull(),
+  slotNumber: int("slotNumber").notNull(),
+  promptText: text("promptText").notNull(),
+  // Photo metadata
+  photoUrl: varchar("photoUrl", { length: 512 }),
+  photoKey: varchar("photoKey", { length: 512 }),
+  // Audio/video recording metadata
+  mediaUrl: varchar("mediaUrl", { length: 512 }),
+  mediaKey: varchar("mediaKey", { length: 512 }),
+  mediaType: mysqlEnum("mediaType", ["audio", "video"]),
+  durationSeconds: int("durationSeconds"),
+  // QR code linking to the media URL
+  qrCodeUrl: varchar("qrCodeUrl", { length: 512 }),
+  qrCodeKey: varchar("qrCodeKey", { length: 512 }),
+  // Chapter status
+  status: mysqlEnum("status", ["empty", "photo_only", "audio_only", "complete"]).default("empty").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type Chapter = typeof chapters.$inferSelect;
+export type InsertChapter = typeof chapters.$inferInsert;
+
+/**
+ * Curated interview prompts available to all users.
+ * These are the guided questions shown in the carousel.
+ */
+export const prompts = mysqlTable("prompts", {
+  id: int("id").autoincrement().primaryKey(),
+  text: text("text").notNull(),
+  category: varchar("category", { length: 64 }),
+  sortOrder: int("sortOrder").default(0).notNull(),
+});
+
+export type Prompt = typeof prompts.$inferSelect;
+export type InsertPrompt = typeof prompts.$inferInsert;

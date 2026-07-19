@@ -1,0 +1,443 @@
+import { useEffect, useState, useCallback } from "react";
+import DashboardLayout from "@/components/DashboardLayout";
+import { RecordingPortal } from "@/components/RecordingPortal";
+import { MediaStatusTracker } from "@/components/MediaStatusTracker";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { trpc } from "@/lib/trpc";
+import { useAuth } from "@/_core/hooks/useAuth";
+import {
+  BookHeart,
+  Mic,
+  LayoutGrid,
+  Plus,
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+} from "lucide-react";
+import { toast } from "sonner";
+import { startLogin } from "@/const";
+
+type View = "overview" | "record" | "tracker";
+
+export default function Dashboard() {
+  const { user, loading } = useAuth();
+  const [view, setView] = useState<View>("overview");
+  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
+  const [showNewProject, setShowNewProject] = useState(false);
+  const [newProjectTitle, setNewProjectTitle] = useState("");
+  const [newProjectRecipient, setNewProjectRecipient] = useState("");
+
+  const projectsQuery = trpc.projects.list.useQuery();
+  const chaptersQuery = trpc.chapters.list.useQuery(
+    { projectId: selectedProjectId! },
+    { enabled: selectedProjectId !== null },
+  );
+  const promptsQuery = trpc.prompts.list.useQuery();
+  const createProjectMutation = trpc.projects.create.useMutation({
+    onSuccess: (project) => {
+      toast.success("Project created! Let's start recording.");
+      setShowNewProject(false);
+      setNewProjectTitle("");
+      setNewProjectRecipient("");
+      projectsQuery.refetch();
+      if (project) {
+        setSelectedProjectId(project.id);
+        setView("record");
+      }
+    },
+    onError: (err) => {
+      toast.error("Failed to create project: " + err.message);
+    },
+  });
+  const createChapterMutation = trpc.chapters.create.useMutation();
+
+  const projects = projectsQuery.data ?? [];
+  const chapters = chaptersQuery.data ?? [];
+  const prompts = promptsQuery.data ?? [];
+
+  // Auto-select first project if available
+  useEffect(() => {
+    if (projects.length > 0 && selectedProjectId === null) {
+      setSelectedProjectId(projects[0].id);
+    }
+  }, [projects, selectedProjectId]);
+
+  // Auto-create chapters when entering a new project with no chapters
+  const ensureChapters = useCallback(async () => {
+    if (!selectedProjectId || chapters.length > 0 || prompts.length === 0) return;
+    // Create first 10 chapters from prompts
+    for (let i = 0; i < Math.min(10, prompts.length); i++) {
+      await createChapterMutation.mutateAsync({
+        projectId: selectedProjectId,
+        promptText: prompts[i].text,
+        slotNumber: i + 1,
+      });
+    }
+    chaptersQuery.refetch();
+  }, [selectedProjectId, chapters.length, prompts, createChapterMutation, chaptersQuery]);
+
+  useEffect(() => {
+    ensureChapters();
+  }, [ensureChapters]);
+
+  const refreshChapters = () => {
+    chaptersQuery.refetch();
+  };
+
+  const handleRecordNow = (chapterId: number) => {
+    // Find the chapter index and navigate to record view
+    const idx = chapters.findIndex(c => c.id === chapterId);
+    if (idx >= 0) {
+      // We need to set the current index in RecordingPortal
+      // For now, just switch to record view
+      setView("record");
+    }
+  };
+
+  const selectedProject = projects.find(p => p.id === selectedProjectId);
+
+  // Auth guard: redirect to login if not authenticated
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="flex flex-col items-center gap-4">
+          <div className="w-10 h-10 rounded-full border-4 border-primary/20 border-t-primary animate-spin" />
+          <p className="text-sm text-muted-foreground">Loading your dashboard...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-secondary/20">
+        <div className="max-w-md text-center p-8">
+          <BookHeart className="w-12 h-12 text-primary/40 mx-auto mb-4" />
+          <h1 className="font-display text-2xl font-semibold text-foreground mb-2">
+            Please Sign In
+          </h1>
+          <p className="text-muted-foreground mb-6">
+            You need to be signed in to access your family legacy dashboard and recording portal.
+          </p>
+          <Button size="lg" onClick={() => startLogin()} className="text-base rounded-xl">
+            Sign In to Continue
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  // ─── Overview View ───
+  if (view === "overview") {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-8 p-4 md:p-8">
+          {/* Header */}
+          <div className="flex items-center justify-between flex-wrap gap-4">
+            <div>
+              <h1 className="font-display text-3xl md:text-4xl font-semibold text-foreground">
+                Welcome, {user?.name?.split(" ")[0] || "Friend"}
+              </h1>
+              <p className="text-muted-foreground mt-1">
+                Your family legacy projects and recordings.
+              </p>
+            </div>
+            <Dialog open={showNewProject} onOpenChange={setShowNewProject}>
+              <DialogTrigger asChild>
+                <Button size="lg" className="text-base rounded-xl">
+                  <Plus className="w-5 h-5 mr-2" />
+                  New Legacy Book
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                  <DialogTitle className="font-display text-2xl">
+                    Create a New Legacy Book
+                  </DialogTitle>
+                </DialogHeader>
+                <div className="flex flex-col gap-4 py-4">
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="title" className="text-sm font-semibold">
+                      Book Title
+                    </Label>
+                    <Input
+                      id="title"
+                      placeholder="e.g., Grandma Rose's Stories"
+                      value={newProjectTitle}
+                      onChange={e => setNewProjectTitle(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="recipient" className="text-sm font-semibold">
+                      Whose stories are we preserving?
+                    </Label>
+                    <Input
+                      id="recipient"
+                      placeholder="e.g., Rosemary Johnson"
+                      value={newProjectRecipient}
+                      onChange={e => setNewProjectRecipient(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    onClick={() => {
+                      if (!newProjectTitle.trim()) {
+                        toast.error("Please enter a book title.");
+                        return;
+                      }
+                      createProjectMutation.mutate({
+                        title: newProjectTitle,
+                        recipientName: newProjectRecipient || undefined,
+                      });
+                    }}
+                    disabled={createProjectMutation.isPending}
+                    className="mt-2"
+                  >
+                    {createProjectMutation.isPending
+                      ? "Creating..."
+                      : "Create & Start Recording"}
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
+          </div>
+
+          {/* Projects grid */}
+          {projects.length === 0 ? (
+            <Card className="p-12 text-center border-dashed">
+              <BookHeart className="w-12 h-12 text-primary/30 mx-auto mb-4" />
+              <h3 className="font-display text-2xl font-semibold text-foreground mb-2">
+                No legacy books yet
+              </h3>
+              <p className="text-muted-foreground mb-6 max-w-md mx-auto">
+                Create your first family legacy book to start recording stories
+                and uploading photos. Each book becomes a beautiful printed
+                heirloom with QR codes linking to voice recordings.
+              </p>
+              <Button
+                size="lg"
+                onClick={() => setShowNewProject(true)}
+                className="text-base rounded-xl"
+              >
+                <Plus className="w-5 h-5 mr-2" />
+                Create Your First Legacy Book
+              </Button>
+            </Card>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {projects.map(project => {
+                const projectChapters = project.id === selectedProjectId ? chapters : [];
+                const completed = projectChapters.filter(c => c.status === "complete").length;
+                const total = projectChapters.length;
+                const progress = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+                return (
+                  <Card
+                    key={project.id}
+                    className="p-6 hover:shadow-lg transition-all cursor-pointer group"
+                    onClick={() => {
+                      setSelectedProjectId(project.id);
+                      setView("record");
+                    }}
+                  >
+                    <div className="flex items-start justify-between mb-4">
+                      <div className="flex items-center justify-center w-12 h-12 rounded-xl bg-primary/8 border border-primary/12">
+                        <BookOpen className="w-6 h-6 text-primary" />
+                      </div>
+                      <span className={`text-xs font-semibold px-3 py-1 rounded-full ${
+                        project.status === "completed"
+                          ? "bg-primary/10 text-primary"
+                          : "bg-secondary text-muted-foreground"
+                      }`}>
+                        {project.status === "completed" ? "Completed" : "In Progress"}
+                      </span>
+                    </div>
+                    <h3 className="font-display text-xl font-semibold text-foreground mb-1">
+                      {project.title}
+                    </h3>
+                    {project.recipientName && (
+                      <p className="text-sm text-muted-foreground mb-4">
+                        For: {project.recipientName}
+                      </p>
+                    )}
+                    {total > 0 && (
+                      <div className="mt-4">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-xs text-muted-foreground">
+                            {completed} of {total} chapters
+                          </span>
+                          <span className="text-xs font-semibold text-foreground">
+                            {progress}%
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-border overflow-hidden">
+                          <div
+                            className="h-full bg-primary rounded-full transition-all"
+                            style={{ width: `${progress}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                    <div className="mt-4 flex items-center gap-2 text-sm text-primary font-medium group-hover:gap-3 transition-all">
+                      Continue
+                      <ArrowRight className="w-4 h-4" />
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ─── Record View ───
+  if (view === "record" && selectedProjectId) {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          {/* Top bar */}
+          <div className="flex items-center justify-between flex-wrap gap-4">
+            <div className="flex items-center gap-4">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setView("overview")}
+              >
+                <ArrowLeft className="w-4 h-4 mr-2" />
+                All Projects
+              </Button>
+              <div>
+                <h1 className="font-display text-2xl md:text-3xl font-semibold text-foreground">
+                  {selectedProject?.title || "Recording"}
+                </h1>
+                {selectedProject?.recipientName && (
+                  <p className="text-sm text-muted-foreground">
+                    Preserving {selectedProject.recipientName}'s stories
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant={view === "record" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setView("record")}
+              >
+                <Mic className="w-4 h-4 mr-2" />
+                Record
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setView("tracker")}
+              >
+                <LayoutGrid className="w-4 h-4 mr-2" />
+                Status Tracker
+              </Button>
+            </div>
+          </div>
+
+          {/* Recording Portal */}
+          {chapters.length > 0 ? (
+            <RecordingPortal
+              projectId={selectedProjectId}
+              chapters={chapters}
+              onChaptersUpdated={refreshChapters}
+            />
+          ) : (
+            <div className="flex flex-col items-center justify-center py-20">
+              <p className="text-muted-foreground">
+                {prompts.length === 0
+                  ? "Loading prompts..."
+                  : "Setting up your chapters..."}
+              </p>
+            </div>
+          )}
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ─── Tracker View ───
+  if (view === "tracker" && selectedProjectId) {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          {/* Top bar */}
+          <div className="flex items-center justify-between flex-wrap gap-4">
+            <div className="flex items-center gap-4">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setView("overview")}
+              >
+                <ArrowLeft className="w-4 h-4 mr-2" />
+                All Projects
+              </Button>
+              <div>
+                <h1 className="font-display text-2xl md:text-3xl font-semibold text-foreground">
+                  Media Status Tracker
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  {selectedProject?.title}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setView("record")}
+              >
+                <Mic className="w-4 h-4 mr-2" />
+                Record
+              </Button>
+              <Button
+                variant={view === "tracker" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setView("tracker")}
+              >
+                <LayoutGrid className="w-4 h-4 mr-2" />
+                Status Tracker
+              </Button>
+            </div>
+          </div>
+
+          {chapters.length > 0 ? (
+            <MediaStatusTracker
+              chapters={chapters}
+              onRecordNow={handleRecordNow}
+            />
+          ) : (
+            <div className="flex flex-col items-center justify-center py-20">
+              <p className="text-muted-foreground">No chapters to track yet.</p>
+            </div>
+          )}
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // Fallback
+  return (
+    <DashboardLayout>
+      <div className="p-8">
+        <Button onClick={() => setView("overview")}>
+          <ArrowLeft className="w-4 h-4 mr-2" />
+          Back to Overview
+        </Button>
+      </div>
+    </DashboardLayout>
+  );
+}

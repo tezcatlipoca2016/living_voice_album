@@ -1,28 +1,220 @@
 import { COOKIE_NAME } from "@shared/const";
+import { z } from "zod";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
-import { publicProcedure, router } from "./_core/trpc";
+import { publicProcedure, router, protectedProcedure } from "./_core/trpc";
+import {
+  getProjectsByUserId,
+  getProjectById,
+  createProject,
+  updateProject,
+  deleteProject,
+  getChaptersByProjectId,
+  getChapterById,
+  createChapter,
+  updateChapter,
+  deleteChapter,
+  getAllPrompts,
+} from "./db";
+import { storagePut } from "./storage";
+import QRCode from "qrcode";
 
 export const appRouter = router({
-    // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
   system: systemRouter,
+
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
-      return {
-        success: true,
-      } as const;
+      return { success: true } as const;
     }),
   }),
 
-  // TODO: add feature routers here, e.g.
-  // todo: router({
-  //   list: protectedProcedure.query(({ ctx }) =>
-  //     db.getUserTodos(ctx.user.id)
-  //   ),
-  // }),
+  // ─── Prompts ───
+  prompts: router({
+    list: publicProcedure.query(async () => {
+      return getAllPrompts();
+    }),
+  }),
+
+  // ─── Projects ───
+  projects: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      return getProjectsByUserId(ctx.user.id);
+    }),
+
+    get: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .query(async ({ ctx, input }) => {
+        return getProjectById(input.id, ctx.user.id);
+      }),
+
+    create: protectedProcedure
+      .input(z.object({
+        title: z.string().min(1).max(255),
+        recipientName: z.string().max(255).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        return createProject({
+          userId: ctx.user.id,
+          title: input.title,
+          recipientName: input.recipientName,
+        });
+      }),
+
+    update: protectedProcedure
+      .input(z.object({
+        id: z.number(),
+        title: z.string().min(1).max(255).optional(),
+        recipientName: z.string().max(255).nullable().optional(),
+        status: z.enum(["draft", "recording", "completed"]).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        return updateProject(input.id, ctx.user.id, {
+          title: input.title,
+          recipientName: input.recipientName ?? undefined,
+          status: input.status,
+        });
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const project = await getProjectById(input.id, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        await deleteProject(input.id, ctx.user.id);
+        return { success: true } as const;
+      }),
+  }),
+
+  // ─── Chapters ───
+  chapters: router({
+    list: protectedProcedure
+      .input(z.object({ projectId: z.number() }))
+      .query(async ({ ctx, input }) => {
+        // Verify project belongs to user
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        return getChaptersByProjectId(input.projectId);
+      }),
+
+    create: protectedProcedure
+      .input(z.object({
+        projectId: z.number(),
+        promptText: z.string().min(1),
+        slotNumber: z.number().int().min(1),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        return createChapter({
+          projectId: input.projectId,
+          promptText: input.promptText,
+          slotNumber: input.slotNumber,
+        });
+      }),
+
+    updatePhoto: protectedProcedure
+      .input(z.object({
+        chapterId: z.number(),
+        photoData: z.string(), // base64-encoded image data
+        contentType: z.string().default("image/jpeg"),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const chapter = await getChapterById(input.chapterId);
+        if (!chapter) throw new Error("Chapter not found");
+
+        // Verify ownership via project
+        const project = await getProjectById(chapter.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+
+        const buffer = Buffer.from(input.photoData, "base64");
+        const ext = input.contentType === "image/png" ? "png" : "jpg";
+        const { key, url } = await storagePut(
+          `projects/${chapter.projectId}/chapters/${chapter.id}/photo.${ext}`,
+          buffer,
+          input.contentType,
+        );
+
+        const updated = await updateChapter(chapter.id, {
+          photoUrl: url,
+          photoKey: key,
+          status: chapter.mediaUrl ? "complete" : "photo_only",
+        });
+
+        return updated;
+      }),
+
+    uploadRecording: protectedProcedure
+      .input(z.object({
+        chapterId: z.number(),
+        mediaData: z.string(), // base64-encoded audio/video data
+        mediaType: z.enum(["audio", "video"]),
+        contentType: z.string(),
+        durationSeconds: z.number().int().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const chapter = await getChapterById(input.chapterId);
+        if (!chapter) throw new Error("Chapter not found");
+
+        const project = await getProjectById(chapter.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+
+        const buffer = Buffer.from(input.mediaData, "base64");
+        const ext = input.mediaType === "video" ? "mp4" : "mp3";
+        const { key, url } = await storagePut(
+          `projects/${chapter.projectId}/chapters/${chapter.id}/recording.${ext}`,
+          buffer,
+          input.contentType,
+        );
+
+        // Generate QR code as SVG pointing to the media URL
+        const fullMediaUrl = `${ctx.req.protocol}://${ctx.req.headers.host}${url}`;
+        const qrSvg = await generateQrSvg(fullMediaUrl);
+        const qrBuffer = Buffer.from(qrSvg, "utf-8");
+        const { key: qrKey, url: qrUrl } = await storagePut(
+          `projects/${chapter.projectId}/chapters/${chapter.id}/qrcode.svg`,
+          qrBuffer,
+          "image/svg+xml",
+        );
+
+        const updated = await updateChapter(chapter.id, {
+          mediaUrl: url,
+          mediaKey: key,
+          mediaType: input.mediaType,
+          durationSeconds: input.durationSeconds,
+          qrCodeUrl: qrUrl,
+          qrCodeKey: qrKey,
+          status: chapter.photoUrl ? "complete" : "audio_only",
+        });
+
+        return updated;
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const chapter = await getChapterById(input.id);
+        if (!chapter) throw new Error("Chapter not found");
+        const project = await getProjectById(chapter.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        await deleteChapter(input.id);
+        return { success: true } as const;
+      }),
+  }),
 });
+
+/**
+ * Generate a QR code as an SVG string using the qrcode library.
+ */
+async function generateQrSvg(data: string): Promise<string> {
+  return QRCode.toString(data, {
+    type: "svg",
+    errorCorrectionLevel: "H",
+    margin: 1,
+    width: 256,
+  });
+}
 
 export type AppRouter = typeof appRouter;
