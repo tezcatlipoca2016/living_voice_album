@@ -45,3 +45,24 @@
 - [x] All 6 tests passing
 - [x] Full project verification and checkpoint
 - [x] Deliver to user
+
+## Phase 6: Custom Interview Prompts
+
+- [x] Database: `customPrompts` table (userId, text, category, sortOrder)
+- [x] Backend: CRUD procedures for custom prompts (create, list, update, delete)
+- [x] Frontend: Custom prompt management UI in dashboard (add, edit, delete prompts)
+- [x] Recording carousel shows both default and custom prompts
+
+## Phase 7: AI Transcription
+
+- [x] Database: `transcript` column on chapters table
+- [x] Backend: transcribe procedure using Whisper API after recording upload
+- [x] Frontend: Transcript display in recording portal after recording
+- [x] Frontend: Transcript shown in media status tracker for completed chapters
+
+## Phase 8: Landing Page Visual Hero
+
+- [x] Generate 3 hero images (book open, QR scan, book stack)
+- [x] Add auto-rotating slideshow to hero section
+- [x] Slideshow captions describing each visual
+- [x] Navigation dots and smooth transitions

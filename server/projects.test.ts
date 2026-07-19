@@ -118,6 +118,45 @@ vi.mock("./db", () => ({
   }),
   deleteProject: vi.fn().mockResolvedValue(undefined),
   deleteChapter: vi.fn().mockResolvedValue(undefined),
+  getCustomPromptsByUserId: vi.fn().mockResolvedValue([
+    {
+      id: 1,
+      userId: 1,
+      text: "What was your favorite meal as a child?",
+      category: "Custom",
+      sortOrder: 0,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+  ]),
+  getCustomPromptById: vi.fn().mockResolvedValue({
+    id: 2,
+    userId: 1,
+    text: "What did your father do for a living?",
+    category: "Custom",
+    sortOrder: 0,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }),
+  createCustomPrompt: vi.fn().mockResolvedValue({
+    id: 2,
+    userId: 1,
+    text: "What did your father do for a living?",
+    category: "Custom",
+    sortOrder: 0,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }),
+  updateCustomPrompt: vi.fn().mockResolvedValue({
+    id: 1,
+    userId: 1,
+    text: "Updated question text",
+    category: "Family",
+    sortOrder: 0,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }),
+  deleteCustomPrompt: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Mock storage
@@ -133,6 +172,15 @@ vi.mock("qrcode", () => ({
   default: {
     toString: vi.fn().mockResolvedValue("<svg>QR</svg>"),
   },
+}));
+
+// Mock voice transcription
+vi.mock("./_core/voiceTranscription", () => ({
+  transcribeAudio: vi.fn().mockResolvedValue({
+    text: "This is a transcribed family story.",
+    language: "en",
+    duration: 30.5,
+  }),
 }));
 
 function createAuthContext(): { ctx: TrpcContext } {
@@ -245,6 +293,51 @@ describe("chapters.delete", () => {
     const { ctx } = createAuthContext();
     const caller = appRouter.createCaller(ctx);
     const result = await caller.chapters.delete({ id: 1 });
+    expect(result).toEqual({ success: true });
+  });
+});
+
+describe("customPrompts.list", () => {
+  it("returns custom prompts for the authenticated user", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.customPrompts.list();
+    expect(result).toHaveLength(1);
+    expect(result[0].text).toBe("What was your favorite meal as a child?");
+  });
+});
+
+describe("customPrompts.create", () => {
+  it("creates a new custom prompt", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.customPrompts.create({
+      text: "What did your father do for a living?",
+    });
+    expect(result).toBeDefined();
+    expect(result?.text).toBe("What did your father do for a living?");
+  });
+});
+
+describe("customPrompts.update", () => {
+  it("updates a custom prompt", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.customPrompts.update({
+      id: 1,
+      text: "Updated question text",
+      category: "Family",
+    });
+    expect(result).toBeDefined();
+    expect(result?.text).toBe("Updated question text");
+  });
+});
+
+describe("customPrompts.delete", () => {
+  it("deletes a custom prompt", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.customPrompts.delete({ id: 1 });
     expect(result).toEqual({ success: true });
   });
 });

@@ -13,48 +13,155 @@ import {
   Clock,
 } from "lucide-react";
 import { Link } from "wouter";
+import { useState, useEffect, useCallback } from "react";
+
+const heroSlides = [
+  {
+    image: "/manus-storage/hero-book-open_686fe705.jpg",
+    caption: "A premium hardcover book — each page a memory, each QR code a voice.",
+  },
+  {
+    image: "/manus-storage/hero-qr-scan_6d799491.jpg",
+    caption: "Scan the page with any phone and hear the story behind the photo.",
+  },
+  {
+    image: "/manus-storage/hero-book-stack_e907e9ce.jpg",
+    caption: "Beautifully crafted, gold-foil stamped, and shipped to your door.",
+  },
+];
+
+function HeroSlideshow() {
+  const [current, setCurrent] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
+
+  const next = useCallback(() => {
+    setCurrent((prev) => (prev + 1) % heroSlides.length);
+  }, []);
+
+  const prev = useCallback(() => {
+    setCurrent((prev) => (prev - 1 + heroSlides.length) % heroSlides.length);
+  }, []);
+
+  useEffect(() => {
+    if (isPaused) return;
+    const timer = setInterval(next, 5000);
+    return () => clearInterval(timer);
+  }, [next, isPaused]);
+
+  return (
+    <div
+      className="relative w-full aspect-[16/10] md:aspect-[16/9] rounded-2xl overflow-hidden shadow-2xl"
+      onMouseEnter={() => setIsPaused(true)}
+      onMouseLeave={() => setIsPaused(false)}
+    >
+      {heroSlides.map((slide, idx) => (
+        <div
+          key={idx}
+          className="absolute inset-0 transition-opacity duration-700 ease-out"
+          style={{ opacity: idx === current ? 1 : 0 }}
+        >
+          <img
+            src={slide.image}
+            alt={slide.caption}
+            className="w-full h-full object-cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
+          <div className="absolute bottom-0 left-0 right-0 p-6 md:p-8">
+            <p className="text-white text-sm md:text-lg font-medium leading-snug max-w-lg drop-shadow-lg">
+              {slide.caption}
+            </p>
+          </div>
+        </div>
+      ))}
+
+      {/* Navigation arrows */}
+      <button
+        onClick={prev}
+        className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/20 backdrop-blur-sm hover:bg-white/30 transition-all flex items-center justify-center text-white"
+        aria-label="Previous slide"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M15 18l-6-6 6-6" />
+        </svg>
+      </button>
+      <button
+        onClick={next}
+        className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/20 backdrop-blur-sm hover:bg-white/30 transition-all flex items-center justify-center text-white"
+        aria-label="Next slide"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M9 18l6-6-6-6" />
+        </svg>
+      </button>
+
+      {/* Navigation dots */}
+      <div className="absolute bottom-3 right-4 flex gap-2">
+        {heroSlides.map((_, idx) => (
+          <button
+            key={idx}
+            onClick={() => setCurrent(idx)}
+            className={`h-2 rounded-full transition-all duration-300 ${
+              idx === current
+                ? "w-8 bg-white"
+                : "w-2 bg-white/50 hover:bg-white/70"
+            }`}
+            aria-label={`Go to slide ${idx + 1}`}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export default function Home() {
   return (
     <PublicLayout>
-      {/* ─── Hero Section ─── */}
+      {/* ─── Hero Section with Slideshow ─── */}
       <section className="relative overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-b from-accent/40 via-background to-background" />
         <div className="absolute inset-0 bg-paper-texture opacity-60" />
 
-        <div className="container relative py-20 md:py-32">
-          <div className="max-w-4xl mx-auto text-center">
-            {/* Ornamental top accent */}
-            <div className="flex items-center justify-center gap-4 mb-8">
-              <div className="h-px w-12 bg-primary/30" />
-              <BookHeart className="w-5 h-5 text-primary/60" />
-              <div className="h-px w-12 bg-primary/30" />
+        <div className="container relative py-16 md:py-24">
+          <div className="grid lg:grid-cols-2 gap-12 lg:gap-16 items-center">
+            {/* Left: Text content */}
+            <div className="flex flex-col gap-6 text-center lg:text-left">
+              {/* Ornamental top accent */}
+              <div className="flex items-center justify-center lg:justify-start gap-4 mb-2">
+                <div className="h-px w-12 bg-primary/30" />
+                <BookHeart className="w-5 h-5 text-primary/60" />
+                <div className="h-px w-12 bg-primary/30" />
+              </div>
+
+              <h1 className="font-display text-4xl sm:text-5xl md:text-6xl font-semibold leading-[1.1] tracking-tight text-foreground">
+                Keep Their Voice Alive
+                <br />
+                <span className="text-gradient-heritage italic">in the Pages of Time.</span>
+              </h1>
+
+              <p className="text-lg md:text-xl text-muted-foreground leading-relaxed max-w-xl mx-auto lg:mx-0 font-light">
+                Create a beautiful, printed family photo book embedded with custom
+                QR codes. Flip through the memories, scan the page, and hear your
+                grandparents share their own stories in their own words.
+              </p>
+
+              <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4 mt-2">
+                <Button asChild size="lg" className="text-base px-8 py-6 h-auto rounded-full shadow-lg hover:shadow-xl transition-all">
+                  <Link href="/pricing">
+                    Start Your Family Legacy
+                    <ArrowRight className="ml-2 w-4 h-4" />
+                  </Link>
+                </Button>
+                <Button asChild variant="ghost" size="lg" className="text-base px-8 py-6 h-auto rounded-full">
+                  <Link href="/how-it-works">
+                    See How It Works
+                  </Link>
+                </Button>
+              </div>
             </div>
 
-            <h1 className="font-display text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-semibold leading-[1.1] tracking-tight text-foreground">
-              Keep Their Voice Alive
-              <br />
-              <span className="text-gradient-heritage italic">in the Pages of Time.</span>
-            </h1>
-
-            <p className="mt-8 text-lg md:text-xl text-muted-foreground leading-relaxed max-w-2xl mx-auto font-light">
-              Create a beautiful, printed family photo book embedded with custom
-              QR codes. Flip through the memories, scan the page, and hear your
-              grandparents share their own stories in their own words.
-            </p>
-
-            <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-4">
-              <Button asChild size="lg" className="text-base px-8 py-6 h-auto rounded-full shadow-lg hover:shadow-xl transition-all">
-                <Link href="/pricing">
-                  Start Your Family Legacy
-                  <ArrowRight className="ml-2 w-4 h-4" />
-                </Link>
-              </Button>
-              <Button asChild variant="ghost" size="lg" className="text-base px-8 py-6 h-auto rounded-full">
-                <Link href="/how-it-works">
-                  See How It Works
-                </Link>
-              </Button>
+            {/* Right: Visual slideshow */}
+            <div className="relative">
+              <HeroSlideshow />
             </div>
           </div>
         </div>

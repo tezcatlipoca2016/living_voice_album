@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { RecordingPortal } from "@/components/RecordingPortal";
 import { MediaStatusTracker } from "@/components/MediaStatusTracker";
+import { CustomPromptManager } from "@/components/CustomPromptManager";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -23,11 +24,12 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  MessageCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { startLogin } from "@/const";
 
-type View = "overview" | "record" | "tracker";
+type View = "overview" | "record" | "tracker" | "prompts";
 
 export default function Dashboard() {
   const { user, loading } = useAuth();
@@ -43,6 +45,7 @@ export default function Dashboard() {
     { enabled: selectedProjectId !== null },
   );
   const promptsQuery = trpc.prompts.list.useQuery();
+  const customPromptsQuery = trpc.customPrompts.list.useQuery();
   const createProjectMutation = trpc.projects.create.useMutation({
     onSuccess: (project) => {
       toast.success("Project created! Let's start recording.");
@@ -64,6 +67,13 @@ export default function Dashboard() {
   const projects = projectsQuery.data ?? [];
   const chapters = chaptersQuery.data ?? [];
   const prompts = promptsQuery.data ?? [];
+  const customPrompts = customPromptsQuery.data ?? [];
+
+  // Merge default and custom prompts for chapter creation
+  const allPrompts = [
+    ...prompts.map(p => ({ text: p.text, isCustom: false })),
+    ...customPrompts.map(p => ({ text: p.text, isCustom: true })),
+  ];
 
   // Auto-select first project if available
   useEffect(() => {
@@ -74,17 +84,18 @@ export default function Dashboard() {
 
   // Auto-create chapters when entering a new project with no chapters
   const ensureChapters = useCallback(async () => {
-    if (!selectedProjectId || chapters.length > 0 || prompts.length === 0) return;
-    // Create first 10 chapters from prompts
-    for (let i = 0; i < Math.min(10, prompts.length); i++) {
+    if (!selectedProjectId || chapters.length > 0 || allPrompts.length === 0) return;
+    // Create chapters from merged default + custom prompts (up to 12)
+    const maxChapters = Math.min(12, allPrompts.length);
+    for (let i = 0; i < maxChapters; i++) {
       await createChapterMutation.mutateAsync({
         projectId: selectedProjectId,
-        promptText: prompts[i].text,
+        promptText: allPrompts[i].text,
         slotNumber: i + 1,
       });
     }
     chaptersQuery.refetch();
-  }, [selectedProjectId, chapters.length, prompts, createChapterMutation, chaptersQuery]);
+  }, [selectedProjectId, chapters.length, allPrompts, createChapterMutation, chaptersQuery]);
 
   useEffect(() => {
     ensureChapters();
@@ -338,12 +349,20 @@ export default function Dashboard() {
                 Record
               </Button>
               <Button
-                variant="outline"
+                variant={(view as string) === "tracker" ? "default" : "outline"}
                 size="sm"
                 onClick={() => setView("tracker")}
               >
                 <LayoutGrid className="w-4 h-4 mr-2" />
                 Status Tracker
+              </Button>
+              <Button
+                variant={(view as string) === "prompts" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setView("prompts")}
+              >
+                <MessageCircle className="w-4 h-4 mr-2" />
+                Custom Prompts
               </Button>
             </div>
           </div>
@@ -424,6 +443,29 @@ export default function Dashboard() {
               <p className="text-muted-foreground">No chapters to track yet.</p>
             </div>
           )}
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ─── Custom Prompts View ───
+  if (view === "prompts") {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          {/* Top bar */}
+          <div className="flex items-center gap-4">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setView("overview")}
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              All Projects
+            </Button>
+          </div>
+
+          <CustomPromptManager />
         </div>
       </DashboardLayout>
     );

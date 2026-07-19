@@ -15,8 +15,13 @@ import {
   updateChapter,
   deleteChapter,
   getAllPrompts,
+  getCustomPromptsByUserId,
+  createCustomPrompt,
+  updateCustomPrompt,
+  deleteCustomPrompt,
 } from "./db";
 import { storagePut } from "./storage";
+import { transcribeAudio } from "./_core/voiceTranscription";
 import QRCode from "qrcode";
 
 export const appRouter = router({
@@ -31,11 +36,51 @@ export const appRouter = router({
     }),
   }),
 
-  // ─── Prompts ───
+  // ─── Prompts (curated defaults) ───
   prompts: router({
     list: publicProcedure.query(async () => {
       return getAllPrompts();
     }),
+  }),
+
+  // ─── Custom Prompts (user-created) ───
+  customPrompts: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      return getCustomPromptsByUserId(ctx.user.id);
+    }),
+
+    create: protectedProcedure
+      .input(z.object({
+        text: z.string().min(1).max(500),
+        category: z.string().max(64).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        return createCustomPrompt({
+          userId: ctx.user.id,
+          text: input.text,
+          category: input.category,
+        });
+      }),
+
+    update: protectedProcedure
+      .input(z.object({
+        id: z.number(),
+        text: z.string().min(1).max(500).optional(),
+        category: z.string().max(64).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        return updateCustomPrompt(input.id, ctx.user.id, {
+          text: input.text,
+          category: input.category,
+        });
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        await deleteCustomPrompt(input.id, ctx.user.id);
+        return { success: true } as const;
+      }),
   }),
 
   // ─── Projects ───
@@ -187,6 +232,54 @@ export const appRouter = router({
           qrCodeUrl: qrUrl,
           qrCodeKey: qrKey,
           status: chapter.photoUrl ? "complete" : "audio_only",
+        });
+
+        // Auto-transcribe audio recordings using Whisper API
+        if (input.mediaType === "audio") {
+          try {
+            const fullUrl = `${ctx.req.protocol}://${ctx.req.headers.host}${url}`;
+            const transcriptResult = await transcribeAudio({
+              audioUrl: fullUrl,
+              language: "en",
+              prompt: "Transcribe this family story recording",
+            });
+            if ("text" in transcriptResult && transcriptResult.text) {
+              await updateChapter(chapter.id, {
+                transcript: transcriptResult.text,
+                transcriptLanguage: transcriptResult.language,
+              });
+            }
+          } catch (err) {
+            console.error("[Transcription] Failed for chapter", chapter.id, err);
+          }
+        }
+
+        return updated;
+      }),
+
+    transcribe: protectedProcedure
+      .input(z.object({ chapterId: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const chapter = await getChapterById(input.chapterId);
+        if (!chapter) throw new Error("Chapter not found");
+        const project = await getProjectById(chapter.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        if (!chapter.mediaUrl) throw new Error("No recording found for this chapter");
+
+        const fullUrl = `${ctx.req.protocol}://${ctx.req.headers.host}${chapter.mediaUrl}`;
+        const result = await transcribeAudio({
+          audioUrl: fullUrl,
+          language: "en",
+          prompt: "Transcribe this family story recording",
+        });
+
+        if ("error" in result) {
+          throw new Error(result.error);
+        }
+
+        const updated = await updateChapter(chapter.id, {
+          transcript: result.text,
+          transcriptLanguage: result.language,
         });
 
         return updated;

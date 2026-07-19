@@ -6,6 +6,7 @@ import {
   Mic,
   ImageIcon,
   ArrowRight,
+  FileText,
 } from "lucide-react";
 
 interface Chapter {
@@ -17,6 +18,8 @@ interface Chapter {
   mediaType: "audio" | "video" | null;
   durationSeconds: number | null;
   qrCodeUrl: string | null;
+  transcript: string | null;
+  transcriptLanguage: string | null;
   status: "empty" | "photo_only" | "audio_only" | "complete";
 }
 
@@ -154,6 +157,26 @@ export function MediaStatusTracker({
                   )}
                 </div>
               </div>
+
+              {/* Transcript status */}
+              {hasAudio && (
+                <div className="flex items-center justify-between pt-2 border-t border-border/30">
+                  <div className="flex items-center gap-2">
+                    {chapter.transcript ? (
+                      <FileText className="w-4 h-4 text-primary" />
+                    ) : (
+                      <FileText className="w-4 h-4 text-muted-foreground/50" />
+                    )}
+                    <span
+                      className={`text-sm font-medium ${
+                        chapter.transcript ? "text-foreground" : "text-muted-foreground"
+                      }`}
+                    >
+                      {chapter.transcript ? "Transcript Ready" : "No Transcript"}
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {/* QR code preview if complete */}
               {isComplete && chapter.qrCodeUrl && (

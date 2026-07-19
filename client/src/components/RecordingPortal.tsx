@@ -12,6 +12,8 @@ import {
   AlertCircle,
   Loader2,
   Volume2,
+  FileText,
+  Sparkles,
 } from "lucide-react";
 import { useMediaRecorder } from "@/hooks/useMediaRecorder";
 import { toast } from "sonner";
@@ -25,6 +27,8 @@ interface Chapter {
   mediaType: "audio" | "video" | null;
   durationSeconds: number | null;
   qrCodeUrl: string | null;
+  transcript: string | null;
+  transcriptLanguage: string | null;
   status: "empty" | "photo_only" | "audio_only" | "complete";
 }
 
@@ -48,11 +52,21 @@ export function RecordingPortal({
 
   const uploadRecordingMutation = trpc.chapters.uploadRecording.useMutation({
     onSuccess: () => {
-      toast.success("Recording saved successfully!");
+      toast.success("Recording saved! Transcribing your story...");
       onChaptersUpdated();
     },
     onError: (err) => {
       toast.error("Failed to save recording: " + err.message);
+    },
+  });
+
+  const transcribeMutation = trpc.chapters.transcribe.useMutation({
+    onSuccess: () => {
+      toast.success("Transcript generated successfully!");
+      onChaptersUpdated();
+    },
+    onError: (err) => {
+      toast.error("Transcription failed: " + err.message);
     },
   });
 
@@ -420,6 +434,63 @@ export function RecordingPortal({
               <p className="text-xs text-muted-foreground">
                 QR code for the printed book
               </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ─── AI Transcript Section ─── */}
+      {currentChapter.mediaUrl && !isRecording && (
+        <div className="flex flex-col items-center gap-4 pt-4 border-t border-border/40">
+          <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
+            <FileText className="w-5 h-5 text-primary" />
+            Story Transcript
+          </h3>
+
+          {currentChapter.transcript ? (
+            <div className="w-full max-w-2xl rounded-2xl border-2 border-border bg-card p-6 md:p-8">
+              <div className="flex items-center gap-2 mb-4">
+                <Sparkles className="w-4 h-4 text-primary/60" />
+                <span className="text-xs font-semibold uppercase tracking-wider text-primary">
+                  AI-Generated Transcript
+                </span>
+                {currentChapter.transcriptLanguage && (
+                  <span className="text-xs text-muted-foreground ml-auto">
+                    Language: {currentChapter.transcriptLanguage}
+                  </span>
+                )}
+              </div>
+              <p className="text-base text-foreground leading-relaxed whitespace-pre-wrap font-light">
+                {currentChapter.transcript}
+              </p>
+              <p className="text-xs text-muted-foreground mt-4 pt-4 border-t border-border/40">
+                This transcript will be printed in your legacy book alongside the photo and QR code.
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-3">
+              <p className="text-sm text-muted-foreground text-center max-w-md">
+                No transcript yet. Generate one automatically from your recording using AI.
+              </p>
+              <Button
+                variant="outline"
+                size="lg"
+                onClick={() => transcribeMutation.mutate({ chapterId: currentChapter.id })}
+                disabled={transcribeMutation.isPending}
+                className="text-base px-8 py-5 h-auto rounded-2xl"
+              >
+                {transcribeMutation.isPending ? (
+                  <>
+                    <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                    Transcribing...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-5 h-5 mr-2" />
+                    Generate Transcript
+                  </>
+                )}
+              </Button>
             </div>
           )}
         </div>

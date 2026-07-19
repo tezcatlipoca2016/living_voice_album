@@ -15,6 +15,13 @@
       "when": 1784440041818,
       "tag": "0001_lethal_rogue",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1784441064754,
+      "tag": "0002_groovy_nehzno",
+      "breakpoints": true
     }
   ]
 }

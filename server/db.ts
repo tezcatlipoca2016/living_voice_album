@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { chapters, InsertChapter, InsertProject, prompts, projects, users, InsertUser } from "../drizzle/schema";
+import { chapters, InsertChapter, InsertProject, prompts, projects, users, InsertUser, customPrompts, InsertCustomPrompt } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -178,4 +178,45 @@ export async function getAllPrompts() {
   const db = await getDb();
   if (!db) return [];
   return db.select().from(prompts);
+}
+
+// ─── Custom Prompt queries ───
+
+export async function getCustomPromptsByUserId(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(customPrompts).where(eq(customPrompts.userId, userId));
+}
+
+export async function getCustomPromptById(id: number, userId: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(customPrompts).where(and(eq(customPrompts.id, id), eq(customPrompts.userId, userId))).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function createCustomPrompt(prompt: InsertCustomPrompt) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(customPrompts).values(prompt);
+  const insertId = (result as any)[0]?.insertId;
+  return getCustomPromptById(insertId, prompt.userId);
+}
+
+export async function updateCustomPrompt(id: number, userId: number, updates: { text?: string; category?: string; sortOrder?: number }) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const setValues: Record<string, unknown> = {};
+  if (updates.text !== undefined) setValues.text = updates.text;
+  if (updates.category !== undefined) setValues.category = updates.category;
+  if (updates.sortOrder !== undefined) setValues.sortOrder = updates.sortOrder;
+  if (Object.keys(setValues).length === 0) return getCustomPromptById(id, userId);
+  await db.update(customPrompts).set(setValues).where(and(eq(customPrompts.id, id), eq(customPrompts.userId, userId)));
+  return getCustomPromptById(id, userId);
+}
+
+export async function deleteCustomPrompt(id: number, userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(customPrompts).where(and(eq(customPrompts.id, id), eq(customPrompts.userId, userId)));
 }

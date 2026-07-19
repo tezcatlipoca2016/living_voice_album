@@ -59,6 +59,9 @@ export const chapters = mysqlTable("chapters", {
   // QR code linking to the media URL
   qrCodeUrl: varchar("qrCodeUrl", { length: 512 }),
   qrCodeKey: varchar("qrCodeKey", { length: 512 }),
+  // AI-generated transcript of the recording
+  transcript: text("transcript"),
+  transcriptLanguage: varchar("transcriptLanguage", { length: 10 }),
   // Chapter status
   status: mysqlEnum("status", ["empty", "photo_only", "audio_only", "complete"]).default("empty").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
@@ -81,3 +84,21 @@ export const prompts = mysqlTable("prompts", {
 
 export type Prompt = typeof prompts.$inferSelect;
 export type InsertPrompt = typeof prompts.$inferInsert;
+
+/**
+ * Custom interview prompts created by individual families.
+ * These appear alongside the curated prompts in the recording carousel,
+ * allowing families to tailor questions to their loved one's unique life story.
+ */
+export const customPrompts = mysqlTable("customPrompts", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  text: text("text").notNull(),
+  category: varchar("category", { length: 64 }).default("Custom"),
+  sortOrder: int("sortOrder").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type CustomPrompt = typeof customPrompts.$inferSelect;
+export type InsertCustomPrompt = typeof customPrompts.$inferInsert;
