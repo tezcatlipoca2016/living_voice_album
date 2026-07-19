@@ -3,6 +3,7 @@ import DashboardLayout from "@/components/DashboardLayout";
 import { RecordingPortal } from "@/components/RecordingPortal";
 import { MediaStatusTracker } from "@/components/MediaStatusTracker";
 import { CustomPromptManager } from "@/components/CustomPromptManager";
+import { AIPromptGenerator } from "@/components/AIPromptGenerator";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -25,11 +26,12 @@ import {
   ArrowRight,
   BookOpen,
   MessageCircle,
+  Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import { startLogin } from "@/const";
 
-type View = "overview" | "record" | "tracker" | "prompts";
+type View = "overview" | "record" | "tracker" | "prompts" | "ai";
 
 export default function Dashboard() {
   const { user, loading } = useAuth();
@@ -364,6 +366,14 @@ export default function Dashboard() {
                 <MessageCircle className="w-4 h-4 mr-2" />
                 Custom Prompts
               </Button>
+              <Button
+                variant={(view as string) === "ai" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setView("ai")}
+              >
+                <Sparkles className="w-4 h-4 mr-2" />
+                AI Generator
+              </Button>
             </div>
           </div>
 
@@ -466,6 +476,29 @@ export default function Dashboard() {
           </div>
 
           <CustomPromptManager />
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ─── AI Prompt Generator View ───
+  if (view === "ai") {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          {/* Top bar */}
+          <div className="flex items-center gap-4">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setView("overview")}
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              All Projects
+            </Button>
+          </div>
+
+          <AIPromptGenerator />
         </div>
       </DashboardLayout>
     );

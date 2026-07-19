@@ -22,6 +22,7 @@ import {
 } from "./db";
 import { storagePut } from "./storage";
 import { transcribeAudio } from "./_core/voiceTranscription";
+import { invokeLLM } from "./_core/llm";
 import QRCode from "qrcode";
 
 export const appRouter = router({
@@ -80,6 +81,68 @@ export const appRouter = router({
       .mutation(async ({ ctx, input }) => {
         await deleteCustomPrompt(input.id, ctx.user.id);
         return { success: true } as const;
+      }),
+
+    // ─── AI Prompt Generation ───
+    generate: protectedProcedure
+      .input(z.object({
+        description: z.string().min(10).max(2000),
+      }))
+      .mutation(async ({ input }) => {
+        const systemPrompt = `You are an expert oral historian and family legacy interviewer. Your task is to generate personalized, thoughtful interview questions for a family legacy book project. Given a brief description of a family member's life, create questions that will elicit meaningful, emotionally rich stories and memories. Questions should be warm, specific, and tailored to the details provided. Each question should be open-ended and invite storytelling rather than yes/no answers. Return exactly 8 questions.`;
+
+        const userPrompt = `Based on this description of a family member, generate 8 personalized interview questions for a legacy book:
+
+"${input.description}"
+
+Return the questions as a JSON object with this exact structure:
+{"questions": [{"text": "the question text", "category": "a short category like Childhood, Career, Family, etc."}]}`;
+
+        const response = await invokeLLM({
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          response_format: {
+            type: "json_schema",
+            json_schema: {
+              name: "interview_questions",
+              strict: true,
+              schema: {
+                type: "object",
+                properties: {
+                  questions: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: {
+                        text: { type: "string", description: "The interview question" },
+                        category: { type: "string", description: "Short category label" },
+                      },
+                      required: ["text", "category"],
+                      additionalProperties: false,
+                    },
+                  },
+                },
+                required: ["questions"],
+                additionalProperties: false,
+              },
+            },
+          },
+        });
+
+        const rawContent = response.choices[0]?.message?.content;
+        const content = typeof rawContent === "string" ? rawContent : "";
+        if (!content) {
+          return { questions: [] };
+        }
+
+        try {
+          const parsed = JSON.parse(content);
+          return parsed;
+        } catch {
+          return { questions: [] };
+        }
       }),
   }),
 

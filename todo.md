@@ -66,3 +66,11 @@
 - [x] Add auto-rotating slideshow to hero section
 - [x] Slideshow captions describing each visual
 - [x] Navigation dots and smooth transitions
+
+## Phase 9: AI Prompt Generator
+
+- [x] Backend: customPrompts.generate procedure using invokeLLM with structured JSON output
+- [x] Frontend: AIPromptGenerator component with life description input and example chips
+- [x] Generated questions display with individual save and "Save All" functionality
+- [x] AI Generator view added to dashboard navigation
+- [x] Vitest test for customPrompts.generate procedure (14 tests total, all passing)

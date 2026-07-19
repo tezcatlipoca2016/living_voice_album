@@ -183,6 +183,24 @@ vi.mock("./_core/voiceTranscription", () => ({
   }),
 }));
 
+// Mock LLM
+vi.mock("./_core/llm", () => ({
+  invokeLLM: vi.fn().mockResolvedValue({
+    choices: [
+      {
+        message: {
+          content: JSON.stringify({
+            questions: [
+              { text: "What was it like growing up in rural Italy?", category: "Childhood" },
+              { text: "Why did you decide to move to America in 1955?", category: "Immigration" },
+            ],
+          }),
+        },
+      },
+    ],
+  }),
+}));
+
 function createAuthContext(): { ctx: TrpcContext } {
   const user = {
     id: 1,
@@ -339,5 +357,18 @@ describe("customPrompts.delete", () => {
     const caller = appRouter.createCaller(ctx);
     const result = await caller.customPrompts.delete({ id: 1 });
     expect(result).toEqual({ success: true });
+  });
+});
+
+describe("customPrompts.generate", () => {
+  it("generates personalized interview questions from a life description", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.customPrompts.generate({
+      description: "My grandmother grew up in rural Italy and moved to America in 1955.",
+    });
+    expect(result.questions).toHaveLength(2);
+    expect(result.questions[0].text).toBe("What was it like growing up in rural Italy?");
+    expect(result.questions[0].category).toBe("Childhood");
   });
 });
