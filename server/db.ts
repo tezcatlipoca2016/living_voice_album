@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { chapters, InsertChapter, InsertProject, prompts, projects, users, InsertUser, customPrompts, InsertCustomPrompt } from "../drizzle/schema";
+import { chapters, InsertChapter, InsertProject, prompts, projects, users, InsertUser, customPrompts, InsertCustomPrompt, bookPages, InsertBookPage, pageElements, InsertPageElement } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -219,4 +219,99 @@ export async function deleteCustomPrompt(id: number, userId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   await db.delete(customPrompts).where(and(eq(customPrompts.id, id), eq(customPrompts.userId, userId)));
+}
+
+// ─── Book Pages ───
+
+export async function getBookPagesByProjectId(projectId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return db.select().from(bookPages).where(eq(bookPages.projectId, projectId)).orderBy(bookPages.pageNumber);
+}
+
+export async function getBookPageById(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.select().from(bookPages).where(eq(bookPages.id, id)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function createBookPage(page: InsertBookPage) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(bookPages).values(page);
+  const insertId = (result as any)[0]?.insertId;
+  return getBookPageById(insertId);
+}
+
+export async function updateBookPage(id: number, updates: { template?: string; chapterId?: number | null }) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const setValues: Record<string, unknown> = {};
+  if (updates.template !== undefined) setValues.template = updates.template;
+  if (updates.chapterId !== undefined) setValues.chapterId = updates.chapterId;
+  if (Object.keys(setValues).length === 0) return getBookPageById(id);
+  await db.update(bookPages).set(setValues).where(eq(bookPages.id, id));
+  return getBookPageById(id);
+}
+
+export async function deleteBookPage(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  // Delete all elements on this page first
+  await db.delete(pageElements).where(eq(pageElements.pageId, id));
+  await db.delete(bookPages).where(eq(bookPages.id, id));
+}
+
+// ─── Page Elements ───
+
+export async function getPageElementsByPageId(pageId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return db.select().from(pageElements).where(eq(pageElements.pageId, pageId)).orderBy(pageElements.zIndex);
+}
+
+export async function getPageElementById(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.select().from(pageElements).where(eq(pageElements.id, id)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function createPageElement(element: InsertPageElement) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(pageElements).values(element);
+  const insertId = (result as any)[0]?.insertId;
+  return getPageElementById(insertId);
+}
+
+export async function updatePageElement(id: number, updates: {
+  xPercent?: number;
+  yPercent?: number;
+  widthPercent?: number;
+  heightPercent?: number;
+  content?: string;
+  imageUrl?: string;
+  zIndex?: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const setValues: Record<string, unknown> = {};
+  if (updates.xPercent !== undefined) setValues.xPercent = updates.xPercent;
+  if (updates.yPercent !== undefined) setValues.yPercent = updates.yPercent;
+  if (updates.widthPercent !== undefined) setValues.widthPercent = updates.widthPercent;
+  if (updates.heightPercent !== undefined) setValues.heightPercent = updates.heightPercent;
+  if (updates.content !== undefined) setValues.content = updates.content;
+  if (updates.imageUrl !== undefined) setValues.imageUrl = updates.imageUrl;
+  if (updates.zIndex !== undefined) setValues.zIndex = updates.zIndex;
+  if (Object.keys(setValues).length === 0) return getPageElementById(id);
+  await db.update(pageElements).set(setValues).where(eq(pageElements.id, id));
+  return getPageElementById(id);
+}
+
+export async function deletePageElement(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(pageElements).where(eq(pageElements.id, id));
 }

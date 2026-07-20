@@ -4,6 +4,7 @@ import { RecordingPortal } from "@/components/RecordingPortal";
 import { MediaStatusTracker } from "@/components/MediaStatusTracker";
 import { CustomPromptManager } from "@/components/CustomPromptManager";
 import { AIPromptGenerator } from "@/components/AIPromptGenerator";
+import { BookLayoutEditor } from "@/components/BookLayoutEditor";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -27,11 +28,12 @@ import {
   BookOpen,
   MessageCircle,
   Sparkles,
+  Layout,
 } from "lucide-react";
 import { toast } from "sonner";
 import { startLogin } from "@/const";
 
-type View = "overview" | "record" | "tracker" | "prompts" | "ai";
+type View = "overview" | "record" | "tracker" | "prompts" | "ai" | "layout";
 
 export default function Dashboard() {
   const { user, loading } = useAuth();
@@ -374,6 +376,14 @@ export default function Dashboard() {
                 <Sparkles className="w-4 h-4 mr-2" />
                 AI Generator
               </Button>
+              <Button
+                variant={(view as string) === "layout" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setView("layout")}
+              >
+                <Layout className="w-4 h-4 mr-2" />
+                Book Layout
+              </Button>
             </div>
           </div>
 
@@ -453,6 +463,68 @@ export default function Dashboard() {
               <p className="text-muted-foreground">No chapters to track yet.</p>
             </div>
           )}
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ─── Book Layout Editor View ───
+  if (view === "layout" && selectedProjectId) {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          {/* Top bar */}
+          <div className="flex items-center justify-between flex-wrap gap-4">
+            <div className="flex items-center gap-4">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setView("overview")}
+              >
+                <ArrowLeft className="w-4 h-4 mr-2" />
+                All Projects
+              </Button>
+              <div>
+                <h1 className="font-display text-2xl md:text-3xl font-semibold text-foreground">
+                  Book Layout Editor
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  {selectedProject?.title}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setView("record")}
+              >
+                <Mic className="w-4 h-4 mr-2" />
+                Record
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setView("tracker")}
+              >
+                <LayoutGrid className="w-4 h-4 mr-2" />
+                Status Tracker
+              </Button>
+              <Button
+                variant={view === "layout" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setView("layout")}
+              >
+                <Layout className="w-4 h-4 mr-2" />
+                Book Layout
+              </Button>
+            </div>
+          </div>
+
+          <BookLayoutEditor
+            projectId={selectedProjectId}
+            chapters={chapters}
+          />
         </div>
       </DashboardLayout>
     );

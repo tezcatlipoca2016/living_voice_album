@@ -102,3 +102,45 @@ export const customPrompts = mysqlTable("customPrompts", {
 
 export type CustomPrompt = typeof customPrompts.$inferSelect;
 export type InsertCustomPrompt = typeof customPrompts.$inferInsert;
+
+/**
+ * Book pages within a project.
+ * Each page represents a single spread in the printed legacy book.
+ * Pages can be customized with a layout editor (drag-and-drop images, text areas).
+ */
+export const bookPages = mysqlTable("bookPages", {
+  id: int("id").autoincrement().primaryKey(),
+  projectId: int("projectId").notNull(),
+  chapterId: int("chapterId"),
+  pageNumber: int("pageNumber").notNull(),
+  template: mysqlEnum("template", ["classic", "modern", "minimal", "story" ]).default("classic").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type BookPage = typeof bookPages.$inferSelect;
+export type InsertBookPage = typeof bookPages.$inferInsert;
+
+/**
+ * Individual elements placed on a book page (images, text blocks, QR codes).
+ * Positions and sizes are stored as percentages so they scale to any page size.
+ */
+export const pageElements = mysqlTable("pageElements", {
+  id: int("id").autoincrement().primaryKey(),
+  pageId: int("pageId").notNull(),
+  type: mysqlEnum("type", ["image", "text", "qr_code"]).notNull(),
+  // Position as percentage of page dimensions (0-100)
+  xPercent: int("xPercent").default(10).notNull(),
+  yPercent: int("yPercent").default(10).notNull(),
+  widthPercent: int("widthPercent").default(40).notNull(),
+  heightPercent: int("heightPercent").default(40).notNull(),
+  // Content
+  content: text("content"), // text content for text elements, URL for images/QR
+  imageUrl: varchar("imageUrl", { length: 512 }),
+  zIndex: int("zIndex").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type PageElement = typeof pageElements.$inferSelect;
+export type InsertPageElement = typeof pageElements.$inferInsert;

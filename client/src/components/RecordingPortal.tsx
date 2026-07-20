@@ -16,6 +16,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useMediaRecorder } from "@/hooks/useMediaRecorder";
+import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import { toast } from "sonner";
 
 interface Chapter {
@@ -46,6 +47,8 @@ export function RecordingPortal({
   const [currentIdx, setCurrentIdx] = useState(0);
   const [recordingMode, setRecordingMode] = useState<"audio" | "video">("audio");
   const [showVideoPreview, setShowVideoPreview] = useState(false);
+  const [showLiveTranscript, setShowLiveTranscript] = useState(true);
+  const [savedLiveTranscript, setSavedLiveTranscript] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -57,6 +60,30 @@ export function RecordingPortal({
     },
     onError: (err) => {
       toast.error("Failed to save recording: " + err.message);
+    },
+  });
+
+  const saveTranscriptMutation = trpc.chapters.saveTranscript.useMutation({
+    onSuccess: () => {
+      toast.success("Live transcript saved to the book!");
+      setSavedLiveTranscript(true);
+      onChaptersUpdated();
+    },
+    onError: (err) => {
+      toast.error("Failed to save transcript: " + err.message);
+    },
+  });
+
+  // Live speech recognition for real-time transcription
+  const speechRecognition = useSpeechRecognition({
+    onFinalResult: (text) => {
+      // Auto-save the transcript as it builds up
+      if (currentChapter && text.trim().length > 10) {
+        saveTranscriptMutation.mutate({
+          chapterId: currentChapter.id,
+          transcript: text,
+        });
+      }
     },
   });
 
@@ -88,14 +115,38 @@ export function RecordingPortal({
       },
     });
 
+  const currentChapter = chapters[currentIdx];
+
+  // Start/stop live speech recognition alongside recording
+  const handleStartRecording = useCallback(() => {
+    speechRecognition.reset();
+    setSavedLiveTranscript(false);
+    startRecording();
+    if (speechRecognition.isSupported) {
+      speechRecognition.start();
+    }
+  }, [startRecording, speechRecognition]);
+
+  const handleStopRecording = useCallback(() => {
+    stopRecording();
+    if (speechRecognition.isListening) {
+      speechRecognition.stop();
+    }
+    // Save final live transcript if we have one
+    if (currentChapter && speechRecognition.finalTranscript.trim().length > 10) {
+      saveTranscriptMutation.mutate({
+        chapterId: currentChapter.id,
+        transcript: speechRecognition.finalTranscript,
+      });
+    }
+  }, [stopRecording, speechRecognition, currentChapter, saveTranscriptMutation]);
+
   // Attach stream to video preview
   useEffect(() => {
     if (videoRef.current && stream && recordingMode === "video") {
       videoRef.current.srcObject = stream;
     }
   }, [stream, recordingMode]);
-
-  const currentChapter = chapters[currentIdx];
 
   const handleUploadRecording = useCallback(
     async (blob: Blob, duration: number) => {
@@ -314,7 +365,7 @@ export function RecordingPortal({
         {/* Main recording button — "Press to Start Talking" */}
         {!isRecording ? (
           <button
-            onClick={startRecording}
+            onClick={handleStartRecording}
             disabled={isUploading}
             className="group flex flex-col items-center gap-3 disabled:opacity-50"
           >
@@ -331,7 +382,7 @@ export function RecordingPortal({
           </button>
         ) : (
           <button
-            onClick={stopRecording}
+            onClick={handleStopRecording}
             className="group flex flex-col items-center gap-3"
           >
             <div className="flex items-center justify-center w-32 h-32 rounded-full bg-destructive shadow-2xl group-active:scale-95 transition-all duration-200">
@@ -358,6 +409,63 @@ export function RecordingPortal({
           </div>
         )}
       </div>
+
+      {/* ─── Live Speech-to-Text Transcript ─── */}
+      {(isRecording || (speechRecognition.finalTranscript && !isRecording)) && showLiveTranscript && (
+        <div className="flex flex-col items-center gap-4 pt-4 border-t border-border/40">
+          <div className="flex items-center gap-2">
+            <FileText className="w-5 h-5 text-primary" />
+            <h3 className="text-lg font-semibold text-foreground">
+              Live Transcript
+            </h3>
+            {isRecording && speechRecognition.isListening && (
+              <span className="flex items-center gap-1.5 text-xs text-primary font-medium">
+                <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                Listening...
+              </span>
+            )}
+            {!speechRecognition.isSupported && (
+              <span className="text-xs text-muted-foreground">
+                (Live transcription not supported in this browser — AI transcript will be generated after recording)
+              </span>
+            )}
+          </div>
+
+          {speechRecognition.isSupported && (
+            <div className="w-full max-w-2xl rounded-2xl border-2 border-border bg-card p-6 md:p-8 min-h-[120px]">
+              {speechRecognition.error && (
+                <p className="text-sm text-destructive mb-2">{speechRecognition.error}</p>
+              )}
+              <p className="text-base text-foreground leading-relaxed whitespace-pre-wrap font-light">
+                {speechRecognition.finalTranscript}
+                {speechRecognition.isListening && (
+                  <span className="text-muted-foreground italic">
+                    {speechRecognition.interimTranscript}
+                  </span>
+                )}
+                {!speechRecognition.finalTranscript && !speechRecognition.interimTranscript && !speechRecognition.isListening && (
+                  <span className="text-muted-foreground text-sm">
+                    Your spoken words will appear here in real-time as you talk.
+                  </span>
+                )}
+              </p>
+              {speechRecognition.finalTranscript && !isRecording && (
+                <div className="mt-4 pt-4 border-t border-border/40 flex items-center justify-between">
+                  <p className="text-xs text-muted-foreground">
+                    {savedLiveTranscript ? "Saved to the book!" : "Auto-saving to your book..."}
+                  </p>
+                  <button
+                    onClick={() => setShowLiveTranscript(false)}
+                    className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ─── Photo Upload ─── */}
       <div className="flex flex-col items-center gap-4 pt-4 border-t border-border/40">

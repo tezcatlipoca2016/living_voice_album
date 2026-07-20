@@ -18,6 +18,9 @@ const redirectToLoginIfUnauthorized = (error: unknown) => {
 
   if (!isUnauthorized) return;
 
+  // Don't auto-redirect to OAuth if user is on the login page — let them use admin login
+  if (window.location.pathname === "/login") return;
+
   startLogin();
 };
 

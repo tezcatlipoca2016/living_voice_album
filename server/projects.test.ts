@@ -157,6 +157,20 @@ vi.mock("./db", () => ({
     updatedAt: new Date(),
   }),
   deleteCustomPrompt: vi.fn().mockResolvedValue(undefined),
+  getBookPagesByProjectId: vi.fn().mockResolvedValue([
+    { id: 1, projectId: 1, chapterId: null, pageNumber: 1, template: "classic", createdAt: new Date(), updatedAt: new Date() },
+  ]),
+  getBookPageById: vi.fn().mockResolvedValue({ id: 1, projectId: 1, chapterId: null, pageNumber: 1, template: "classic", createdAt: new Date(), updatedAt: new Date() }),
+  createBookPage: vi.fn().mockResolvedValue({ id: 2, projectId: 1, chapterId: null, pageNumber: 2, template: "classic", createdAt: new Date(), updatedAt: new Date() }),
+  updateBookPage: vi.fn().mockResolvedValue({ id: 1, projectId: 1, chapterId: null, pageNumber: 1, template: "modern", createdAt: new Date(), updatedAt: new Date() }),
+  deleteBookPage: vi.fn().mockResolvedValue(undefined),
+  getPageElementsByPageId: vi.fn().mockResolvedValue([
+    { id: 1, pageId: 1, type: "image", xPercent: 10, yPercent: 10, widthPercent: 40, heightPercent: 40, content: null, imageUrl: "/test.jpg", zIndex: 0, createdAt: new Date(), updatedAt: new Date() },
+  ]),
+  getPageElementById: vi.fn().mockResolvedValue({ id: 1, pageId: 1, type: "image", xPercent: 10, yPercent: 10, widthPercent: 40, heightPercent: 40, content: null, imageUrl: "/test.jpg", zIndex: 0, createdAt: new Date(), updatedAt: new Date() }),
+  createPageElement: vi.fn().mockResolvedValue({ id: 2, pageId: 1, type: "text", xPercent: 15, yPercent: 15, widthPercent: 60, heightPercent: 30, content: "Hello", imageUrl: null, zIndex: 0, createdAt: new Date(), updatedAt: new Date() }),
+  updatePageElement: vi.fn().mockResolvedValue({ id: 1, pageId: 1, type: "image", xPercent: 20, yPercent: 20, widthPercent: 50, heightPercent: 50, content: null, imageUrl: "/test.jpg", zIndex: 0, createdAt: new Date(), updatedAt: new Date() }),
+  deletePageElement: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Mock storage
@@ -370,5 +384,88 @@ describe("customPrompts.generate", () => {
     expect(result.questions).toHaveLength(2);
     expect(result.questions[0].text).toBe("What was it like growing up in rural Italy?");
     expect(result.questions[0].category).toBe("Childhood");
+  });
+});
+
+describe("chapters.saveTranscript", () => {
+  it("saves a live transcript to a chapter", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.chapters.saveTranscript({
+      chapterId: 1,
+      transcript: "This is my story about growing up in the countryside.",
+    });
+    expect(result).toBeDefined();
+    expect(result?.id).toBe(1);
+  });
+});
+
+describe("bookPages.list", () => {
+  it("returns book pages for a project", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.bookPages.list({ projectId: 1 });
+    expect(result).toHaveLength(1);
+    expect(result[0].pageNumber).toBe(1);
+  });
+});
+
+describe("bookPages.create", () => {
+  it("creates a new book page", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.bookPages.create({ projectId: 1, pageNumber: 2 });
+    expect(result).toBeDefined();
+    expect(result?.pageNumber).toBe(2);
+  });
+});
+
+describe("pageElements.list", () => {
+  it("returns elements for a page", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.pageElements.list({ pageId: 1 });
+    expect(result).toHaveLength(1);
+    expect(result[0].type).toBe("image");
+  });
+});
+
+describe("pageElements.create", () => {
+  it("creates a new page element", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.pageElements.create({
+      pageId: 1,
+      type: "text",
+      content: "Hello world",
+    });
+    expect(result).toBeDefined();
+    expect(result?.type).toBe("text");
+  });
+});
+
+describe("pageElements.update", () => {
+  it("updates a page element position and size", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.pageElements.update({
+      id: 1,
+      xPercent: 20,
+      yPercent: 20,
+      widthPercent: 50,
+      heightPercent: 50,
+    });
+    expect(result).toBeDefined();
+    expect(result?.xPercent).toBe(20);
+    expect(result?.widthPercent).toBe(50);
+  });
+});
+
+describe("pageElements.delete", () => {
+  it("deletes a page element", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.pageElements.delete({ id: 1 });
+    expect(result).toEqual({ success: true });
   });
 });

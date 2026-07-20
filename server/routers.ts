@@ -1,4 +1,4 @@
-import { COOKIE_NAME } from "@shared/const";
+import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 import { z } from "zod";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
@@ -19,10 +19,23 @@ import {
   createCustomPrompt,
   updateCustomPrompt,
   deleteCustomPrompt,
+  upsertUser,
+  getUserByOpenId,
+  getBookPagesByProjectId,
+  getBookPageById,
+  createBookPage,
+  updateBookPage,
+  deleteBookPage,
+  getPageElementsByPageId,
+  getPageElementById,
+  createPageElement,
+  updatePageElement,
+  deletePageElement,
 } from "./db";
 import { storagePut } from "./storage";
 import { transcribeAudio } from "./_core/voiceTranscription";
 import { invokeLLM } from "./_core/llm";
+import { sdk } from "./_core/sdk";
 import QRCode from "qrcode";
 
 export const appRouter = router({
@@ -35,6 +48,44 @@ export const appRouter = router({
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
       return { success: true } as const;
     }),
+
+    // ─── Admin/Password Login (for testing) ───
+    adminLogin: publicProcedure
+      .input(z.object({
+        username: z.string().min(1),
+        password: z.string().min(1),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        // Simple admin credentials for testing
+        if (input.username !== "admin" || input.password !== "admin") {
+          throw new Error("Invalid credentials");
+        }
+
+        const adminOpenId = "admin-test-user";
+
+        // Upsert admin user in DB
+        await upsertUser({
+          openId: adminOpenId,
+          name: "Admin",
+          email: "admin@livingvoice.test",
+          loginMethod: "admin",
+          role: "admin",
+          lastSignedIn: new Date(),
+        });
+
+        // Create session token
+        const sessionToken = await sdk.createSessionToken(adminOpenId, {
+          name: "Admin",
+          expiresInMs: ONE_YEAR_MS,
+        });
+
+        // Set session cookie
+        const cookieOptions = getSessionCookieOptions(ctx.req);
+        ctx.res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
+
+        const user = await getUserByOpenId(adminOpenId);
+        return { success: true, user };
+      }),
   }),
 
   // ─── Prompts (curated defaults) ───
@@ -356,6 +407,168 @@ Return the questions as a JSON object with this exact structure:
         const project = await getProjectById(chapter.projectId, ctx.user.id);
         if (!project) throw new Error("Not authorized");
         await deleteChapter(input.id);
+        return { success: true } as const;
+      }),
+
+    // Save live speech-to-text transcript (from Web Speech API during recording)
+    saveTranscript: protectedProcedure
+      .input(z.object({
+        chapterId: z.number(),
+        transcript: z.string(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const chapter = await getChapterById(input.chapterId);
+        if (!chapter) throw new Error("Chapter not found");
+        const project = await getProjectById(chapter.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+
+        const updated = await updateChapter(chapter.id, {
+          transcript: input.transcript,
+          transcriptLanguage: "en",
+        });
+
+        return updated;
+      }),
+  }),
+
+  // ─── Book Pages (Layout Editor) ───
+  bookPages: router({
+    list: protectedProcedure
+      .input(z.object({ projectId: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        return getBookPagesByProjectId(input.projectId);
+      }),
+
+    create: protectedProcedure
+      .input(z.object({
+        projectId: z.number(),
+        pageNumber: z.number().int().min(1),
+        template: z.enum(["classic", "modern", "minimal", "story"]).optional(),
+        chapterId: z.number().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        return createBookPage({
+          projectId: input.projectId,
+          pageNumber: input.pageNumber,
+          template: input.template,
+          chapterId: input.chapterId,
+        });
+      }),
+
+    update: protectedProcedure
+      .input(z.object({
+        id: z.number(),
+        template: z.enum(["classic", "modern", "minimal", "story"]).optional(),
+        chapterId: z.number().nullable().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const page = await getBookPageById(input.id);
+        if (!page) throw new Error("Page not found");
+        const project = await getProjectById(page.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        return updateBookPage(input.id, {
+          template: input.template,
+          chapterId: input.chapterId ?? undefined,
+        });
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const page = await getBookPageById(input.id);
+        if (!page) throw new Error("Page not found");
+        const project = await getProjectById(page.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        await deleteBookPage(input.id);
+        return { success: true } as const;
+      }),
+  }),
+
+  // ─── Page Elements (Layout Editor) ───
+  pageElements: router({
+    list: protectedProcedure
+      .input(z.object({ pageId: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const page = await getBookPageById(input.pageId);
+        if (!page) throw new Error("Page not found");
+        const project = await getProjectById(page.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        return getPageElementsByPageId(input.pageId);
+      }),
+
+    create: protectedProcedure
+      .input(z.object({
+        pageId: z.number(),
+        type: z.enum(["image", "text", "qr_code"]),
+        xPercent: z.number().int().min(0).max(100).optional(),
+        yPercent: z.number().int().min(0).max(100).optional(),
+        widthPercent: z.number().int().min(5).max(100).optional(),
+        heightPercent: z.number().int().min(5).max(100).optional(),
+        content: z.string().optional(),
+        imageUrl: z.string().optional(),
+        zIndex: z.number().int().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const page = await getBookPageById(input.pageId);
+        if (!page) throw new Error("Page not found");
+        const project = await getProjectById(page.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        return createPageElement({
+          pageId: input.pageId,
+          type: input.type,
+          xPercent: input.xPercent,
+          yPercent: input.yPercent,
+          widthPercent: input.widthPercent,
+          heightPercent: input.heightPercent,
+          content: input.content,
+          imageUrl: input.imageUrl,
+          zIndex: input.zIndex,
+        });
+      }),
+
+    update: protectedProcedure
+      .input(z.object({
+        id: z.number(),
+        xPercent: z.number().int().min(0).max(100).optional(),
+        yPercent: z.number().int().min(0).max(100).optional(),
+        widthPercent: z.number().int().min(5).max(100).optional(),
+        heightPercent: z.number().int().min(5).max(100).optional(),
+        content: z.string().optional(),
+        imageUrl: z.string().optional(),
+        zIndex: z.number().int().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const element = await getPageElementById(input.id);
+        if (!element) throw new Error("Element not found");
+        const page = await getBookPageById(element.pageId);
+        if (!page) throw new Error("Page not found");
+        const project = await getProjectById(page.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        return updatePageElement(input.id, {
+          xPercent: input.xPercent,
+          yPercent: input.yPercent,
+          widthPercent: input.widthPercent,
+          heightPercent: input.heightPercent,
+          content: input.content,
+          imageUrl: input.imageUrl,
+          zIndex: input.zIndex,
+        });
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const element = await getPageElementById(input.id);
+        if (!element) throw new Error("Element not found");
+        const page = await getBookPageById(element.pageId);
+        if (!page) throw new Error("Page not found");
+        const project = await getProjectById(page.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        await deletePageElement(input.id);
         return { success: true } as const;
       }),
   }),

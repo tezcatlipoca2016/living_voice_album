@@ -74,3 +74,18 @@
 - [x] Generated questions display with individual save and "Save All" functionality
 - [x] AI Generator view added to dashboard navigation
 - [x] Vitest test for customPrompts.generate procedure (14 tests total, all passing)
+
+## Phase 10: Admin Login, Live Speech-to-Text, Book Layout Editor
+
+- [x] Admin username/password login (admin/admin) backend procedure
+- [x] Login page with username/password form
+- [x] Real-time speech-to-text using Web Speech API in recording portal
+- [x] Live transcript display during recording with auto-save
+- [x] saveTranscript backend procedure for persisting live transcripts
+- [x] Database: bookPages and pageElements tables for layout editor
+- [x] Backend: CRUD procedures for book pages and page elements
+- [x] Book layout editor with drag-and-drop image placement
+- [x] Click-to-select and drag-to-resize image elements
+- [x] Add image, text, and QR code elements to book pages
+- [x] Page navigation (previous/next) in layout editor
+- [x] 21 vitest tests passing (7 new tests for saveTranscript, bookPages, pageElements)
