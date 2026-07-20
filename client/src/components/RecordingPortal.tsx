@@ -14,6 +14,7 @@ import {
   Volume2,
   FileText,
   Sparkles,
+  BookOpen,
 } from "lucide-react";
 import { useMediaRecorder } from "@/hooks/useMediaRecorder";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
@@ -30,6 +31,8 @@ interface Chapter {
   qrCodeUrl: string | null;
   transcript: string | null;
   transcriptLanguage: string | null;
+  chapterTitle: string | null;
+  chapterSummary: string | null;
   status: "empty" | "photo_only" | "audio_only" | "complete";
 }
 
@@ -94,6 +97,16 @@ export function RecordingPortal({
     },
     onError: (err) => {
       toast.error("Transcription failed: " + err.message);
+    },
+  });
+
+  const generateTitleSummaryMutation = trpc.chapters.generateTitleSummary.useMutation({
+    onSuccess: () => {
+      toast.success("Chapter title and summary generated!");
+      onChaptersUpdated();
+    },
+    onError: (err) => {
+      toast.error("AI generation failed: " + err.message);
     },
   });
 
@@ -596,6 +609,82 @@ export function RecordingPortal({
                   <>
                     <Sparkles className="w-5 h-5 mr-2" />
                     Generate Transcript
+                  </>
+                )}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ─── AI Chapter Title & Summary Section ─── */}
+      {currentChapter.transcript && !isRecording && (
+        <div className="flex flex-col items-center gap-4 pt-4 border-t border-border/40">
+          <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
+            <BookOpen className="w-5 h-5 text-primary" />
+            Chapter Title & Summary
+          </h3>
+
+          {currentChapter.chapterTitle && currentChapter.chapterSummary ? (
+            <div className="w-full max-w-2xl rounded-2xl border-2 border-border bg-card p-6 md:p-8">
+              <div className="flex items-center gap-2 mb-4">
+                <Sparkles className="w-4 h-4 text-primary/60" />
+                <span className="text-xs font-semibold uppercase tracking-wider text-primary">
+                  AI-Generated Chapter Title
+                </span>
+              </div>
+              <h4 className="font-display text-2xl font-semibold text-foreground mb-4">
+                {currentChapter.chapterTitle}
+              </h4>
+              <div className="flex items-center gap-2 mb-3">
+                <FileText className="w-4 h-4 text-primary/60" />
+                <span className="text-xs font-semibold uppercase tracking-wider text-primary">
+                  Summary
+                </span>
+              </div>
+              <p className="text-base text-foreground leading-relaxed font-light italic">
+                {currentChapter.chapterSummary}
+              </p>
+              <div className="flex items-center justify-between mt-4 pt-4 border-t border-border/40">
+                <p className="text-xs text-muted-foreground">
+                  This title and summary will appear in your printed legacy book.
+                </p>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => generateTitleSummaryMutation.mutate({ chapterId: currentChapter.id })}
+                  disabled={generateTitleSummaryMutation.isPending}
+                  className="text-xs"
+                >
+                  {generateTitleSummaryMutation.isPending ? (
+                    <><Loader2 className="w-3 h-3 mr-1 animate-spin" /> Regenerating...</>
+                  ) : (
+                    <><Sparkles className="w-3 h-3 mr-1" /> Regenerate</>
+                  )}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-3">
+              <p className="text-sm text-muted-foreground text-center max-w-md">
+                Automatically generate an elegant chapter title and brief summary from your transcript using AI.
+              </p>
+              <Button
+                variant="default"
+                size="lg"
+                onClick={() => generateTitleSummaryMutation.mutate({ chapterId: currentChapter.id })}
+                disabled={generateTitleSummaryMutation.isPending}
+                className="text-base px-8 py-5 h-auto rounded-2xl"
+              >
+                {generateTitleSummaryMutation.isPending ? (
+                  <>
+                    <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                    Generating Title & Summary...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-5 h-5 mr-2" />
+                    Generate Chapter Title & Summary
                   </>
                 )}
               </Button>

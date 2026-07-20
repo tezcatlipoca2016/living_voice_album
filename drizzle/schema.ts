@@ -62,6 +62,9 @@ export const chapters = mysqlTable("chapters", {
   // AI-generated transcript of the recording
   transcript: text("transcript"),
   transcriptLanguage: varchar("transcriptLanguage", { length: 10 }),
+  // AI-generated chapter title and summary from transcript
+  chapterTitle: varchar("chapterTitle", { length: 255 }),
+  chapterSummary: text("chapterSummary"),
   // Chapter status
   status: mysqlEnum("status", ["empty", "photo_only", "audio_only", "complete"]).default("empty").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),

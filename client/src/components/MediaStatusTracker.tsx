@@ -7,6 +7,7 @@ import {
   ImageIcon,
   ArrowRight,
   FileText,
+  Sparkles,
 } from "lucide-react";
 
 interface Chapter {
@@ -20,6 +21,8 @@ interface Chapter {
   qrCodeUrl: string | null;
   transcript: string | null;
   transcriptLanguage: string | null;
+  chapterTitle: string | null;
+  chapterSummary: string | null;
   status: "empty" | "photo_only" | "audio_only" | "complete";
 }
 
@@ -173,6 +176,26 @@ export function MediaStatusTracker({
                       }`}
                     >
                       {chapter.transcript ? "Transcript Ready" : "No Transcript"}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* AI title & summary status */}
+              {chapter.transcript && (
+                <div className="flex items-center justify-between pt-2 border-t border-border/30">
+                  <div className="flex items-center gap-2">
+                    {chapter.chapterTitle ? (
+                      <Sparkles className="w-4 h-4 text-primary" />
+                    ) : (
+                      <Sparkles className="w-4 h-4 text-muted-foreground/50" />
+                    )}
+                    <span
+                      className={`text-sm font-medium ${
+                        chapter.chapterTitle ? "text-foreground" : "text-muted-foreground"
+                      }`}
+                    >
+                      {chapter.chapterTitle ? "Title & Summary Ready" : "No AI Title/Summary"}
                     </span>
                   </div>
                 </div>

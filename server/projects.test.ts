@@ -65,6 +65,10 @@ vi.mock("./db", () => ({
     durationSeconds: null,
     qrCodeUrl: null,
     qrCodeKey: null,
+    transcript: "I remember playing in the garden with my grandmother. She taught me how to plant tomatoes.",
+    transcriptLanguage: "en",
+    chapterTitle: null,
+    chapterSummary: null,
     status: "empty",
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -99,6 +103,10 @@ vi.mock("./db", () => ({
     durationSeconds: null,
     qrCodeUrl: null,
     qrCodeKey: null,
+    transcript: "I remember playing in the garden with my grandmother.",
+    transcriptLanguage: "en",
+    chapterTitle: "Garden Memories with Grandmother",
+    chapterSummary: "A cherished memory of learning to plant tomatoes in the family garden.",
     status: "photo_only",
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -199,19 +207,36 @@ vi.mock("./_core/voiceTranscription", () => ({
 
 // Mock LLM
 vi.mock("./_core/llm", () => ({
-  invokeLLM: vi.fn().mockResolvedValue({
-    choices: [
-      {
-        message: {
-          content: JSON.stringify({
-            questions: [
-              { text: "What was it like growing up in rural Italy?", category: "Childhood" },
-              { text: "Why did you decide to move to America in 1955?", category: "Immigration" },
-            ],
-          }),
+  invokeLLM: vi.fn().mockImplementation(async (opts: { messages: Array<{ role: string; content: string }> }) => {
+    const userMsg = opts.messages?.find(m => m.role === "user")?.content || "";
+    if (userMsg.includes("chapter title and summary")) {
+      return {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                title: "Garden Memories with Grandmother",
+                summary: "A cherished memory of learning to plant tomatoes in the family garden.",
+              }),
+            },
+          },
+        ],
+      };
+    }
+    return {
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              questions: [
+                { text: "What was it like growing up in rural Italy?", category: "Childhood" },
+                { text: "Why did you decide to move to America in 1955?", category: "Immigration" },
+              ],
+            }),
+          },
         },
-      },
-    ],
+      ],
+    };
   }),
 }));
 
@@ -467,5 +492,16 @@ describe("pageElements.delete", () => {
     const caller = appRouter.createCaller(ctx);
     const result = await caller.pageElements.delete({ id: 1 });
     expect(result).toEqual({ success: true });
+  });
+});
+
+describe("chapters.generateTitleSummary", () => {
+  it("generates a chapter title and summary from a transcript", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.chapters.generateTitleSummary({ chapterId: 1 });
+    expect(result).toBeDefined();
+    expect(result?.chapterTitle).toBe("Garden Memories with Grandmother");
+    expect(result?.chapterSummary).toBe("A cherished memory of learning to plant tomatoes in the family garden.");
   });
 });

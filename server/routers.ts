@@ -429,6 +429,81 @@ Return the questions as a JSON object with this exact structure:
 
         return updated;
       }),
+
+    // AI-generate chapter title and summary from transcript
+    generateTitleSummary: protectedProcedure
+      .input(z.object({
+        chapterId: z.number(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const chapter = await getChapterById(input.chapterId);
+        if (!chapter) throw new Error("Chapter not found");
+        const project = await getProjectById(chapter.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        if (!chapter.transcript) throw new Error("No transcript available. Transcribe the recording first.");
+
+        const systemPrompt = `You are an expert book editor specializing in family legacy and memoir books. Your task is to analyze a transcribed oral history recording and generate a fitting chapter title and a brief, elegant summary suitable for printing in a premium hardcover legacy book. The title should be evocative and concise (max 60 characters). The summary should capture the emotional essence and key themes in 2-3 sentences (max 200 characters). Both should read as if written by a professional editor, not as AI output.`;
+
+        const userPrompt = `Based on this transcribed family story, generate a chapter title and summary:
+
+Interview prompt: ${chapter.promptText}
+
+Transcript:
+"${chapter.transcript}"
+
+Return the result as a JSON object with this exact structure:
+{"title": "the chapter title", "summary": "the brief summary"}`;
+
+        const response = await invokeLLM({
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          response_format: {
+            type: "json_schema",
+            json_schema: {
+              name: "chapter_title_summary",
+              strict: true,
+              schema: {
+                type: "object",
+                properties: {
+                  title: { type: "string", description: "Evocative chapter title, max 60 characters" },
+                  summary: { type: "string", description: "Brief summary, 2-3 sentences, max 200 characters" },
+                },
+                required: ["title", "summary"],
+                additionalProperties: false,
+              },
+            },
+          },
+        });
+
+        const rawContent = response.choices[0]?.message?.content;
+        const content = typeof rawContent === "string" ? rawContent : "";
+        if (!content) {
+          throw new Error("AI generation failed. Please try again.");
+        }
+
+        let title: string;
+        let summary: string;
+        try {
+          const parsed = JSON.parse(content);
+          title = parsed.title || "";
+          summary = parsed.summary || "";
+        } catch {
+          throw new Error("Failed to parse AI response. Please try again.");
+        }
+
+        if (!title || !summary) {
+          throw new Error("AI generation returned empty results. Please try again.");
+        }
+
+        const updated = await updateChapter(chapter.id, {
+          chapterTitle: title,
+          chapterSummary: summary,
+        });
+
+        return updated;
+      }),
   }),
 
   // ─── Book Pages (Layout Editor) ───
