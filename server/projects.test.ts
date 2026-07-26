@@ -179,6 +179,108 @@ vi.mock("./db", () => ({
   createPageElement: vi.fn().mockResolvedValue({ id: 2, pageId: 1, type: "text", xPercent: 15, yPercent: 15, widthPercent: 60, heightPercent: 30, content: "Hello", imageUrl: null, zIndex: 0, createdAt: new Date(), updatedAt: new Date() }),
   updatePageElement: vi.fn().mockResolvedValue({ id: 1, pageId: 1, type: "image", xPercent: 20, yPercent: 20, widthPercent: 50, heightPercent: 50, content: null, imageUrl: "/test.jpg", zIndex: 0, createdAt: new Date(), updatedAt: new Date() }),
   deletePageElement: vi.fn().mockResolvedValue(undefined),
+  getMemoriesByProjectId: vi.fn().mockResolvedValue([
+    {
+      id: 1,
+      projectId: 1,
+      userId: 1,
+      text: "I remember the zoo in 1997. We saw the elephants.",
+      keywords: JSON.stringify(["zoo", "1997", "elephants", "childhood", "summer"]),
+      sourceType: "written",
+      sourceChapterId: null,
+      createdAt: new Date(),
+    },
+  ]),
+  createMemory: vi.fn().mockResolvedValue({
+    id: 2,
+    projectId: 1,
+    userId: 1,
+    text: "A new memory about soccer.",
+    keywords: JSON.stringify(["soccer", "championship", "1998"]),
+    sourceType: "written",
+    sourceChapterId: null,
+    createdAt: new Date(),
+  }),
+  getMemoryById: vi.fn().mockResolvedValue({
+    id: 2,
+    projectId: 1,
+    userId: 1,
+    text: "A new memory about soccer.",
+    keywords: JSON.stringify(["soccer", "championship", "1998"]),
+    sourceType: "written",
+    sourceChapterId: null,
+    createdAt: new Date(),
+  }),
+  updateMemory: vi.fn().mockResolvedValue({
+    id: 1,
+    projectId: 1,
+    userId: 1,
+    text: "I remember the zoo in 1997.",
+    keywords: JSON.stringify(["zoo", "1997", "elephants"]),
+    sourceType: "written",
+    sourceChapterId: null,
+    createdAt: new Date(),
+  }),
+  deleteMemory: vi.fn().mockResolvedValue(undefined),
+  getMindMapNodesByProjectId: vi.fn().mockResolvedValue([
+    {
+      id: 1,
+      projectId: 1,
+      label: "Zoo in 1997",
+      description: "A family trip to the zoo seeing elephants.",
+      category: "Childhood",
+      sourceType: "photo",
+      sourceChapterId: 1,
+      sourceMemoryId: null,
+      miniShortRequested: false,
+      xPercent: 50,
+      yPercent: 30,
+      createdAt: new Date(),
+    },
+  ]),
+  createMindMapNode: vi.fn().mockResolvedValue({
+    id: 2,
+    projectId: 1,
+    label: "1998 Pepsi Cup",
+    description: "Soccer state championship.",
+    category: "Sports",
+    sourceType: "photo",
+    sourceChapterId: 1,
+    sourceMemoryId: null,
+    miniShortRequested: false,
+    xPercent: 70,
+    yPercent: 40,
+    createdAt: new Date(),
+  }),
+  getMindMapNodeById: vi.fn().mockResolvedValue({
+    id: 2,
+    projectId: 1,
+    label: "1998 Pepsi Cup",
+    description: "Soccer state championship.",
+    category: "Sports",
+    sourceType: "photo",
+    sourceChapterId: 1,
+    sourceMemoryId: null,
+    miniShortRequested: false,
+    xPercent: 70,
+    yPercent: 40,
+    createdAt: new Date(),
+  }),
+  updateMindMapNode: vi.fn().mockResolvedValue({
+    id: 1,
+    projectId: 1,
+    label: "Zoo in 1997",
+    description: "A family trip to the zoo seeing elephants.",
+    category: "Childhood",
+    sourceType: "photo",
+    sourceChapterId: 1,
+    sourceMemoryId: null,
+    miniShortRequested: true,
+    xPercent: 50,
+    yPercent: 30,
+    createdAt: new Date(),
+  }),
+  deleteMindMapNode: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Mock storage
@@ -503,5 +605,90 @@ describe("chapters.generateTitleSummary", () => {
     expect(result).toBeDefined();
     expect(result?.chapterTitle).toBe("Garden Memories with Grandmother");
     expect(result?.chapterSummary).toBe("A cherished memory of learning to plant tomatoes in the family garden.");
+  });
+});
+
+describe("memories.list", () => {
+  it("returns memories for a project", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.memories.list({ projectId: 1 });
+    expect(result).toHaveLength(1);
+    expect(result[0].text).toContain("zoo in 1997");
+  });
+});
+
+describe("memories.create", () => {
+  it("creates a memory with AI-extracted keywords", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.memories.create({
+      projectId: 1,
+      text: "I remember the 1998 Pepsi Cup soccer championship.",
+    });
+    expect(result.memory).toBeDefined();
+    expect(result.memory.text).toContain("soccer");
+    expect(result.keywords).toBeDefined();
+  });
+});
+
+describe("memories.delete", () => {
+  it("deletes a memory", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.memories.delete({ id: 1 });
+    expect(result).toEqual({ success: true });
+  });
+});
+
+describe("mindMap.list", () => {
+  it("returns mind map nodes for a project", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.mindMap.list({ projectId: 1 });
+    expect(result).toHaveLength(1);
+    expect(result[0].label).toBe("Zoo in 1997");
+  });
+});
+
+describe("mindMap.updateNode", () => {
+  it("updates a mind map node", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.mindMap.updateNode({
+      id: 1,
+      miniShortRequested: true,
+    });
+    expect(result).toBeDefined();
+    expect(result?.miniShortRequested).toBe(true);
+  });
+});
+
+describe("mindMap.deleteNode", () => {
+  it("deletes a mind map node", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.mindMap.deleteNode({ id: 1 });
+    expect(result).toEqual({ success: true });
+  });
+});
+
+describe("wordCloud.get", () => {
+  it("returns aggregated word cloud data", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.wordCloud.get({ projectId: 1 });
+    expect(result.words).toBeDefined();
+    expect(result.totalMemories).toBe(1);
+    expect(result.totalNodes).toBe(1);
+    // Check that keywords from memories appear in the word cloud
+    const wordTexts = result.words.map(w => w.text);
+    expect(wordTexts).toContain("zoo");
+    expect(wordTexts).toContain("1997");
+    expect(wordTexts).toContain("elephants");
+    // Check that mind map node labels also appear (with higher weight)
+    const zooWord = result.words.find(w => w.text === "zoo in 1997");
+    expect(zooWord).toBeDefined();
+    expect(zooWord?.count).toBeGreaterThanOrEqual(2);
   });
 });

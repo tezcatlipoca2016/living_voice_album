@@ -5,6 +5,8 @@ import { MediaStatusTracker } from "@/components/MediaStatusTracker";
 import { CustomPromptManager } from "@/components/CustomPromptManager";
 import { AIPromptGenerator } from "@/components/AIPromptGenerator";
 import { BookLayoutEditor } from "@/components/BookLayoutEditor";
+import { PhotoMindMap } from "@/components/PhotoMindMap";
+import { MemoryLane } from "@/components/MemoryLane";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -29,11 +31,13 @@ import {
   MessageCircle,
   Sparkles,
   Layout,
+  Brain,
+  Cloud,
 } from "lucide-react";
 import { toast } from "sonner";
 import { startLogin } from "@/const";
 
-type View = "overview" | "record" | "tracker" | "prompts" | "ai" | "layout";
+type View = "overview" | "record" | "tracker" | "prompts" | "ai" | "layout" | "mindmap" | "memory";
 
 export default function Dashboard() {
   const { user, loading } = useAuth();
@@ -384,6 +388,22 @@ export default function Dashboard() {
                 <Layout className="w-4 h-4 mr-2" />
                 Book Layout
               </Button>
+              <Button
+                variant={(view as string) === "mindmap" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setView("mindmap")}
+              >
+                <Brain className="w-4 h-4 mr-2" />
+                Mind Map
+              </Button>
+              <Button
+                variant={(view as string) === "memory" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setView("memory")}
+              >
+                <Cloud className="w-4 h-4 mr-2" />
+                Memory Lane
+              </Button>
             </div>
           </div>
 
@@ -525,6 +545,92 @@ export default function Dashboard() {
             projectId={selectedProjectId}
             chapters={chapters}
           />
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ─── Mind Map View ───
+  if (view === "mindmap" && selectedProjectId) {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          {/* Top bar */}
+          <div className="flex items-center justify-between flex-wrap gap-4">
+            <div className="flex items-center gap-4">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setView("record")}
+              >
+                <ArrowLeft className="w-4 h-4 mr-2" />
+                Back to Record
+              </Button>
+              <div>
+                <h1 className="font-display text-2xl md:text-3xl font-semibold text-foreground">
+                  Photo Mind Map
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  {selectedProject?.title}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => setView("record")}>
+                <Mic className="w-4 h-4 mr-2" />
+                Record
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setView("memory")}>
+                <Cloud className="w-4 h-4 mr-2" />
+                Memory Lane
+              </Button>
+            </div>
+          </div>
+
+          <PhotoMindMap projectId={selectedProjectId} chapters={chapters} />
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ─── Memory Lane View ───
+  if (view === "memory" && selectedProjectId) {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          {/* Top bar */}
+          <div className="flex items-center justify-between flex-wrap gap-4">
+            <div className="flex items-center gap-4">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setView("record")}
+              >
+                <ArrowLeft className="w-4 h-4 mr-2" />
+                Back to Record
+              </Button>
+              <div>
+                <h1 className="font-display text-2xl md:text-3xl font-semibold text-foreground">
+                  Memory Lane
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  {selectedProject?.title}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => setView("record")}>
+                <Mic className="w-4 h-4 mr-2" />
+                Record
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setView("mindmap")}>
+                <Brain className="w-4 h-4 mr-2" />
+                Mind Map
+              </Button>
+            </div>
+          </div>
+
+          <MemoryLane projectId={selectedProjectId} />
         </div>
       </DashboardLayout>
     );

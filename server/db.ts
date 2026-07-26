@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { chapters, InsertChapter, InsertProject, prompts, projects, users, InsertUser, customPrompts, InsertCustomPrompt, bookPages, InsertBookPage, pageElements, InsertPageElement } from "../drizzle/schema";
+import { chapters, InsertChapter, InsertProject, prompts, projects, users, InsertUser, customPrompts, InsertCustomPrompt, bookPages, InsertBookPage, pageElements, InsertPageElement, memories, InsertMemory, mindMapNodes, InsertMindMapNode } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -314,4 +314,94 @@ export async function deletePageElement(id: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   await db.delete(pageElements).where(eq(pageElements.id, id));
+}
+
+// ─── Memories queries ───
+
+export async function getMemoriesByProjectId(projectId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return db.select().from(memories).where(eq(memories.projectId, projectId));
+}
+
+export async function createMemory(memory: InsertMemory) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(memories).values(memory);
+  const insertId = (result as any)[0]?.insertId;
+  return getMemoryById(insertId);
+}
+
+export async function getMemoryById(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const rows = await db.select().from(memories).where(eq(memories.id, id)).limit(1);
+  return rows[0];
+}
+
+export async function updateMemory(id: number, updates: { keywords?: string }) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const setValues: Record<string, unknown> = {};
+  if (updates.keywords !== undefined) setValues.keywords = updates.keywords;
+  if (Object.keys(setValues).length === 0) return getMemoryById(id);
+  await db.update(memories).set(setValues).where(eq(memories.id, id));
+  return getMemoryById(id);
+}
+
+export async function deleteMemory(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(memories).where(eq(memories.id, id));
+}
+
+// ─── Mind Map Nodes queries ───
+
+export async function getMindMapNodesByProjectId(projectId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return db.select().from(mindMapNodes).where(eq(mindMapNodes.projectId, projectId));
+}
+
+export async function createMindMapNode(node: InsertMindMapNode) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(mindMapNodes).values(node);
+  const insertId = (result as any)[0]?.insertId;
+  return getMindMapNodeById(insertId);
+}
+
+export async function getMindMapNodeById(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const rows = await db.select().from(mindMapNodes).where(eq(mindMapNodes.id, id)).limit(1);
+  return rows[0];
+}
+
+export async function updateMindMapNode(id: number, updates: {
+  label?: string;
+  description?: string;
+  category?: string;
+  miniShortRequested?: boolean;
+  xPercent?: number;
+  yPercent?: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const setValues: Record<string, unknown> = {};
+  if (updates.label !== undefined) setValues.label = updates.label;
+  if (updates.description !== undefined) setValues.description = updates.description;
+  if (updates.category !== undefined) setValues.category = updates.category;
+  if (updates.miniShortRequested !== undefined) setValues.miniShortRequested = updates.miniShortRequested;
+  if (updates.xPercent !== undefined) setValues.xPercent = updates.xPercent;
+  if (updates.yPercent !== undefined) setValues.yPercent = updates.yPercent;
+  if (Object.keys(setValues).length === 0) return getMindMapNodeById(id);
+  await db.update(mindMapNodes).set(setValues).where(eq(mindMapNodes.id, id));
+  return getMindMapNodeById(id);
+}
+
+export async function deleteMindMapNode(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(mindMapNodes).where(eq(mindMapNodes.id, id));
 }

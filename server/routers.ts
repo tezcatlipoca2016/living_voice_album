@@ -31,6 +31,14 @@ import {
   createPageElement,
   updatePageElement,
   deletePageElement,
+  getMemoriesByProjectId,
+  createMemory,
+  updateMemory,
+  deleteMemory,
+  getMindMapNodesByProjectId,
+  createMindMapNode,
+  updateMindMapNode,
+  deleteMindMapNode,
 } from "./db";
 import { storagePut } from "./storage";
 import { transcribeAudio } from "./_core/voiceTranscription";
@@ -634,7 +642,7 @@ Return the result as a JSON object with this exact structure:
         });
       }),
 
-    delete: protectedProcedure
+      delete: protectedProcedure
       .input(z.object({ id: z.number() }))
       .mutation(async ({ ctx, input }) => {
         const element = await getPageElementById(input.id);
@@ -645,6 +653,351 @@ Return the result as a JSON object with this exact structure:
         if (!project) throw new Error("Not authorized");
         await deletePageElement(input.id);
         return { success: true } as const;
+      }),
+  }),
+
+  // ─── Memories (written memories, photo-extracted, audio-extracted) ───
+  memories: router({
+    list: protectedProcedure
+      .input(z.object({ projectId: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        return getMemoriesByProjectId(input.projectId);
+      }),
+
+    create: protectedProcedure
+      .input(z.object({
+        projectId: z.number(),
+        text: z.string().min(1).max(5000),
+        sourceType: z.enum(["written", "photo", "audio", "video"]).optional(),
+        sourceChapterId: z.number().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+
+        // Use AI to extract keywords from the memory text for the word cloud
+        let keywords: string[] = [];
+        try {
+          const response = await invokeLLM({
+            messages: [
+              { role: "system", content: "You are a memory curator. Extract 3-8 meaningful keywords or short phrases from the given memory text that capture its essence. These will be used in a word cloud. Return only meaningful nouns, places, events, and emotional words — not common words." },
+              { role: "user", content: `Extract keywords from this memory:\n\n"${input.text}"\n\nReturn as JSON: {"keywords": ["word1", "word2", ...]}` },
+            ],
+            response_format: {
+              type: "json_schema",
+              json_schema: {
+                name: "memory_keywords",
+                strict: true,
+                schema: {
+                  type: "object",
+                  properties: {
+                    keywords: {
+                      type: "array",
+                      items: { type: "string" },
+                    },
+                  },
+                  required: ["keywords"],
+                  additionalProperties: false,
+                },
+              },
+            },
+          });
+          const rawContent = response.choices[0]?.message?.content;
+          const content = typeof rawContent === "string" ? rawContent : "";
+          if (content) {
+            const parsed = JSON.parse(content);
+            keywords = parsed.keywords || [];
+          }
+        } catch (err) {
+          console.error("[Memory Keywords] AI extraction failed:", err);
+        }
+
+        const memory = await createMemory({
+          projectId: input.projectId,
+          userId: ctx.user.id,
+          text: input.text,
+          keywords: JSON.stringify(keywords),
+          sourceType: input.sourceType || "written",
+          sourceChapterId: input.sourceChapterId,
+        });
+
+        return { memory, keywords };
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        await deleteMemory(input.id);
+        return { success: true } as const;
+      }),
+  }),
+
+  // ─── Mind Map (AI-generated subject nodes from photos and memories) ───
+  mindMap: router({
+    list: protectedProcedure
+      .input(z.object({ projectId: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        return getMindMapNodesByProjectId(input.projectId);
+      }),
+
+    // Generate mind map nodes from a photo using AI vision analysis
+    generateFromPhoto: protectedProcedure
+      .input(z.object({
+        projectId: z.number(),
+        chapterId: z.number(),
+        photoUrl: z.string(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+
+        const fullUrl = `${ctx.req.protocol}://${ctx.req.headers.host}${input.photoUrl}`;
+
+        const response = await invokeLLM({
+          messages: [
+            {
+              role: "system",
+              content: "You are a family memory analyst. Analyze the photo and identify subjects, events, places, time periods, and memories it could trigger. For each subject, provide a short label (like 'Zoo in 1997' or '1998 Pepsi Cup Soccer Championship'), a brief description, and a category. Generate 3-6 nodes that would help fill in content later or request mini-short recordings about each subject.",
+            },
+            {
+              role: "user",
+              content: [
+                { type: "text", text: "Analyze this family photo and generate memory subjects for a mind map. Return as JSON." },
+                { type: "image_url", image_url: { url: fullUrl, detail: "high" } },
+              ],
+            },
+          ],
+          response_format: {
+            type: "json_schema",
+            json_schema: {
+              name: "photo_mind_map",
+              strict: true,
+              schema: {
+                type: "object",
+                properties: {
+                  nodes: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: {
+                        label: { type: "string", description: "Short subject label like 'Zoo in 1997'" },
+                        description: { type: "string", description: "Brief context about this subject" },
+                        category: { type: "string", description: "Category like Childhood, Sports, Family, Travel" },
+                      },
+                      required: ["label", "description", "category"],
+                      additionalProperties: false,
+                    },
+                  },
+                },
+                required: ["nodes"],
+                additionalProperties: false,
+              },
+            },
+          },
+        });
+
+        const rawContent = response.choices[0]?.message?.content;
+        const content = typeof rawContent === "string" ? rawContent : "";
+        if (!content) return { nodes: [] };
+
+        try {
+          const parsed = JSON.parse(content);
+          const nodes = parsed.nodes || [];
+
+          // Persist nodes to database with distributed positions
+          const savedNodes = [];
+          const angleStep = (2 * Math.PI) / Math.max(nodes.length, 1);
+          for (let i = 0; i < nodes.length; i++) {
+            const angle = i * angleStep;
+            const radius = 35;
+            const x = Math.round(50 + radius * Math.cos(angle));
+            const y = Math.round(50 + radius * Math.sin(angle));
+            const node = await createMindMapNode({
+              projectId: input.projectId,
+              label: nodes[i].label,
+              description: nodes[i].description,
+              category: nodes[i].category,
+              sourceType: "photo",
+              sourceChapterId: input.chapterId,
+              xPercent: x,
+              yPercent: y,
+            });
+            savedNodes.push(node);
+          }
+
+          // Also create a memory from the photo analysis
+          const memoryText = nodes.map((n: any) => `${n.label}: ${n.description}`).join("; ");
+          await createMemory({
+            projectId: input.projectId,
+            userId: ctx.user.id,
+            text: memoryText,
+            keywords: JSON.stringify(nodes.map((n: any) => n.label)),
+            sourceType: "photo",
+            sourceChapterId: input.chapterId,
+          });
+
+          return { nodes: savedNodes };
+        } catch {
+          return { nodes: [] };
+        }
+      }),
+
+    // Generate mind map nodes from a written memory using AI
+    generateFromMemory: protectedProcedure
+      .input(z.object({
+        projectId: z.number(),
+        memoryText: z.string().min(10).max(5000),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+
+        const response = await invokeLLM({
+          messages: [
+            { role: "system", content: "You are a family memory analyst. Analyze the written memory and identify specific subjects, events, places, and time periods it references. For each, provide a short label (like 'Summer at Grandma's House'), a brief description, and a category. Generate 2-5 nodes that could trigger additional stories or mini-short recordings." },
+            { role: "user", content: `Analyze this memory and generate mind map subjects:\n\n"${input.memoryText}"\n\nReturn as JSON.` },
+          ],
+          response_format: {
+            type: "json_schema",
+            json_schema: {
+              name: "memory_mind_map",
+              strict: true,
+              schema: {
+                type: "object",
+                properties: {
+                  nodes: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: {
+                        label: { type: "string" },
+                        description: { type: "string" },
+                        category: { type: "string" },
+                      },
+                      required: ["label", "description", "category"],
+                      additionalProperties: false,
+                    },
+                  },
+                },
+                required: ["nodes"],
+                additionalProperties: false,
+              },
+            },
+          },
+        });
+
+        const rawContent = response.choices[0]?.message?.content;
+        const content = typeof rawContent === "string" ? rawContent : "";
+        if (!content) return { nodes: [] };
+
+        try {
+          const parsed = JSON.parse(content);
+          const nodes = parsed.nodes || [];
+          const savedNodes = [];
+          const angleStep = (2 * Math.PI) / Math.max(nodes.length, 1);
+          for (let i = 0; i < nodes.length; i++) {
+            const angle = i * angleStep;
+            const radius = 30;
+            const x = Math.round(50 + radius * Math.cos(angle));
+            const y = Math.round(50 + radius * Math.sin(angle));
+            const node = await createMindMapNode({
+              projectId: input.projectId,
+              label: nodes[i].label,
+              description: nodes[i].description,
+              category: nodes[i].category,
+              sourceType: "memory",
+              xPercent: x,
+              yPercent: y,
+            });
+            savedNodes.push(node);
+          }
+          return { nodes: savedNodes };
+        } catch {
+          return { nodes: [] };
+        }
+      }),
+
+    updateNode: protectedProcedure
+      .input(z.object({
+        id: z.number(),
+        label: z.string().optional(),
+        description: z.string().optional(),
+        category: z.string().optional(),
+        miniShortRequested: z.boolean().optional(),
+        xPercent: z.number().int().optional(),
+        yPercent: z.number().int().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        return updateMindMapNode(input.id, {
+          label: input.label,
+          description: input.description,
+          category: input.category,
+          miniShortRequested: input.miniShortRequested,
+          xPercent: input.xPercent,
+          yPercent: input.yPercent,
+        });
+      }),
+
+    deleteNode: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        await deleteMindMapNode(input.id);
+        return { success: true } as const;
+      }),
+  }),
+
+  // ─── Word Cloud (aggregated from memories and mind map nodes) ───
+  wordCloud: router({
+    get: protectedProcedure
+      .input(z.object({ projectId: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+
+        const allMemories = await getMemoriesByProjectId(input.projectId);
+        const allNodes = await getMindMapNodesByProjectId(input.projectId);
+
+        // Aggregate keywords from memories
+        const wordCounts: Record<string, number> = {};
+        for (const mem of allMemories) {
+          if (mem.keywords) {
+            try {
+              const kws = JSON.parse(mem.keywords) as string[];
+              for (const kw of kws) {
+                const normalized = kw.trim().toLowerCase();
+                if (normalized) {
+                  wordCounts[normalized] = (wordCounts[normalized] || 0) + 1;
+                }
+              }
+            } catch {}
+          }
+        }
+
+        // Add labels from mind map nodes
+        for (const node of allNodes) {
+          const label = node.label.trim().toLowerCase();
+          if (label) {
+            wordCounts[label] = (wordCounts[label] || 0) + 2; // nodes weigh more
+          }
+          if (node.category) {
+            const cat = node.category.trim().toLowerCase();
+            if (cat) {
+              wordCounts[cat] = (wordCounts[cat] || 0) + 1;
+            }
+          }
+        }
+
+        // Convert to array and sort by count
+        const words = Object.entries(wordCounts)
+          .map(([text, count]) => ({ text, count }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 60);
+
+        return { words, totalMemories: allMemories.length, totalNodes: allNodes.length };
       }),
   }),
 });

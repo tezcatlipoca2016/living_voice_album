@@ -1,4 +1,4 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { boolean, int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
 
 /**
  * Core user table backing auth flow.
@@ -147,3 +147,51 @@ export const pageElements = mysqlTable("pageElements", {
 
 export type PageElement = typeof pageElements.$inferSelect;
 export type InsertPageElement = typeof pageElements.$inferInsert;
+
+/**
+ * Free-form written memories contributed by family members.
+ * These feed into the Memory Lane word cloud and can trigger mind map nodes.
+ */
+export const memories = mysqlTable("memories", {
+  id: int("id").autoincrement().primaryKey(),
+  projectId: int("projectId").notNull(),
+  userId: int("userId").notNull(),
+  text: text("text").notNull(),
+  // AI-extracted keywords/tags from the memory text for the word cloud
+  keywords: text("keywords"), // JSON array of strings
+  sourceType: mysqlEnum("sourceType", ["written", "photo", "audio", "video"]).default("written").notNull(),
+  sourceChapterId: int("sourceChapterId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type Memory = typeof memories.$inferSelect;
+export type InsertMemory = typeof memories.$inferInsert;
+
+/**
+ * Mind map nodes generated from photo analysis or memory extraction.
+ * Each node represents a subject/memory (e.g., "Zoo in 1997", "1998 Pepsi Cup").
+ * Nodes can trigger mini-short recording requests.
+ */
+export const mindMapNodes = mysqlTable("mindMapNodes", {
+  id: int("id").autoincrement().primaryKey(),
+  projectId: int("projectId").notNull(),
+  // The subject/label shown on the mind map node
+  label: varchar("label", { length: 255 }).notNull(),
+  // AI-generated description or context for the subject
+  description: text("description"),
+  // Category for grouping (e.g., Childhood, Sports, Family, Travel)
+  category: varchar("category", { length: 64 }),
+  // Source: which photo or memory generated this node
+  sourceType: mysqlEnum("sourceType", ["photo", "memory", "manual"]).default("photo").notNull(),
+  sourceChapterId: int("sourceChapterId"),
+  sourceMemoryId: int("sourceMemoryId"),
+  // Whether a mini-short recording has been requested for this node
+  miniShortRequested: boolean("miniShortRequested").default(false).notNull(),
+  // Position on the mind map canvas (percentages)
+  xPercent: int("xPercent").default(50).notNull(),
+  yPercent: int("yPercent").default(50).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type MindMapNode = typeof mindMapNodes.$inferSelect;
+export type InsertMindMapNode = typeof mindMapNodes.$inferInsert;
