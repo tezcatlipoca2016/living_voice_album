@@ -999,6 +999,67 @@ Return the result as a JSON object with this exact structure:
 
         return { words, totalMemories: allMemories.length, totalNodes: allNodes.length };
       }),
+
+    // Generate an AI interview prompt from a word cloud keyword
+    generatePrompt: protectedProcedure
+      .input(z.object({
+        projectId: z.number(),
+        keyword: z.string().min(1).max(200),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+
+        // Gather context: find memories and mind map nodes related to this keyword
+        const allMemories = await getMemoriesByProjectId(input.projectId);
+        const allNodes = await getMindMapNodesByProjectId(input.projectId);
+
+        // Find related memories (those whose text or keywords contain the keyword)
+        const relatedMemories = allMemories.filter(m => {
+          if (m.text.toLowerCase().includes(input.keyword.toLowerCase())) return true;
+          if (m.keywords) {
+            try {
+              const kws = JSON.parse(m.keywords) as string[];
+              return kws.some(k => k.toLowerCase().includes(input.keyword.toLowerCase()));
+            } catch { return false; }
+          }
+          return false;
+        });
+
+        // Find related mind map nodes
+        const relatedNodes = allNodes.filter(n =>
+          n.label.toLowerCase().includes(input.keyword.toLowerCase()) ||
+          (n.description?.toLowerCase().includes(input.keyword.toLowerCase()) ?? false)
+        );
+
+        // Build context for the AI
+        const memoryContext = relatedMemories.slice(0, 3).map(m => m.text).join("\n- ");
+        const nodeContext = relatedNodes.slice(0, 3).map(n => `${n.label}: ${n.description || ""}`).join("\n- ");
+
+        const recipientName = project.recipientName || "your loved one";
+
+        const response = await invokeLLM({
+          messages: [
+            {
+              role: "system",
+              content: "You are a warm, empathetic family interviewer. Given a keyword from a family's memory cloud and any related context, generate a single open-ended interview question that would help elicit a rich, detailed story about that specific memory or topic. The question should be personal, inviting, and easy for an elderly person to answer. Return only the question text, no JSON.",
+            },
+            {
+              role: "user",
+              content: `Family member: ${recipientName}\nKeyword from memory cloud: "${input.keyword}"\n\nRelated memories:\n- ${memoryContext || "(none yet)"}\n\nRelated mind map subjects:\n- ${nodeContext || "(none yet)"}\n\nGenerate one warm, specific interview question about "${input.keyword}" that would help ${recipientName} share a detailed story.`,
+            },
+          ],
+        });
+
+        const rawContent = response.choices[0]?.message?.content;
+        const promptText = typeof rawContent === "string" ? rawContent.trim() : "";
+
+        if (!promptText) {
+          throw new Error("Failed to generate interview prompt");
+        }
+
+        return { prompt: promptText, keyword: input.keyword };
+      }),
   }),
 });
 

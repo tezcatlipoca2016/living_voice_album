@@ -325,6 +325,17 @@ vi.mock("./_core/llm", () => ({
         ],
       };
     }
+    if (userMsg.includes("Generate one warm, specific interview question")) {
+      return {
+        choices: [
+          {
+            message: {
+              content: "Tell me about the time you visited the zoo in 1997 — what do you remember most about that day?",
+            },
+          },
+        ],
+      };
+    }
     return {
       choices: [
         {
@@ -690,5 +701,16 @@ describe("wordCloud.get", () => {
     const zooWord = result.words.find(w => w.text === "zoo in 1997");
     expect(zooWord).toBeDefined();
     expect(zooWord?.count).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("wordCloud.generatePrompt", () => {
+  it("generates an AI interview prompt from a keyword", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.wordCloud.generatePrompt({ projectId: 1, keyword: "zoo" });
+    expect(result.prompt).toBeDefined();
+    expect(result.keyword).toBe("zoo");
+    expect(result.prompt).toContain("zoo");
   });
 });

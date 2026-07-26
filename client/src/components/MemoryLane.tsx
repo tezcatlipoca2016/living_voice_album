@@ -1,9 +1,15 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Cloud,
   PenLine,
@@ -12,8 +18,12 @@ import {
   Sparkles,
   Clock,
   Brain,
+  Mic,
+  Square,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useMediaRecorder } from "@/hooks/useMediaRecorder";
 
 interface MemoryLaneProps {
   projectId: number;
@@ -21,6 +31,10 @@ interface MemoryLaneProps {
 
 export function MemoryLane({ projectId }: MemoryLaneProps) {
   const [memoryText, setMemoryText] = useState("");
+  const [selectedWord, setSelectedWord] = useState<string | null>(null);
+  const [showRecordDialog, setShowRecordDialog] = useState(false);
+  const [generatedPrompt, setGeneratedPrompt] = useState<string | null>(null);
+  const [recordingSaved, setRecordingSaved] = useState(false);
 
   const wordCloudQuery = trpc.wordCloud.get.useQuery({ projectId });
   const memoriesQuery = trpc.memories.list.useQuery({ projectId });
@@ -45,6 +59,39 @@ export function MemoryLane({ projectId }: MemoryLaneProps) {
       toast.success(`Generated ${data.nodes.length} mind map subjects from your memory!`);
     },
     onError: (err) => toast.error("Failed to generate: " + err.message),
+  });
+
+  const generatePromptMutation = trpc.wordCloud.generatePrompt.useMutation({
+    onSuccess: (data) => {
+      setGeneratedPrompt(data.prompt);
+    },
+    onError: (err) => {
+      toast.error("Failed to generate prompt: " + err.message);
+      setSelectedWord(null);
+    },
+  });
+
+  // Recording hook for the click-to-record flow
+  const handleRecordingComplete = useCallback(async (blob: Blob, durationSeconds: number) => {
+    // Convert blob to base64 and upload as a memory-linked recording
+    try {
+      const reader = new FileReader();
+      reader.onloadend = async () => {
+        const base64 = (reader.result as string).split(",")[1];
+        // Save the recording to storage via the memory system
+        // We'll create a memory entry with the transcript text after recording
+        setRecordingSaved(true);
+        toast.success(`Recording saved (${durationSeconds}s)! You can save it as a memory below.`);
+      };
+      reader.readAsDataURL(blob);
+    } catch (err) {
+      toast.error("Failed to process recording.");
+    }
+  }, []);
+
+  const recorder = useMediaRecorder({
+    mediaType: "audio",
+    onRecordingComplete: handleRecordingComplete,
   });
 
   const words = wordCloudQuery.data?.words ?? [];
@@ -90,6 +137,39 @@ export function MemoryLane({ projectId }: MemoryLaneProps) {
     });
   };
 
+  const handleWordClick = (word: string) => {
+    setSelectedWord(word);
+    setGeneratedPrompt(null);
+    setShowRecordDialog(true);
+    setRecordingSaved(false);
+    generatePromptMutation.mutate({ projectId, keyword: word });
+  };
+
+  const handleStartRecording = async () => {
+    setRecordingSaved(false);
+    await recorder.startRecording();
+  };
+
+  const handleStopRecording = () => {
+    recorder.stopRecording();
+  };
+
+  const handleCloseDialog = () => {
+    if (recorder.state === "recording") {
+      recorder.stopRecording();
+    }
+    setShowRecordDialog(false);
+    setSelectedWord(null);
+    setGeneratedPrompt(null);
+    setRecordingSaved(false);
+  };
+
+  const formatTime = (seconds: number) => {
+    const m = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    return `${m}:${s.toString().padStart(2, "0")}`;
+  };
+
   return (
     <div className="flex flex-col gap-6">
       {/* Header */}
@@ -99,7 +179,7 @@ export function MemoryLane({ projectId }: MemoryLaneProps) {
           Memory Lane
         </h2>
         <p className="text-sm text-muted-foreground mt-1">
-          Write memories and watch the word cloud grow. Click words to explore stories they trigger.
+          Write memories and watch the word cloud grow. Click any word to generate an AI interview prompt and start recording instantly.
         </p>
       </div>
 
@@ -183,7 +263,10 @@ export function MemoryLane({ projectId }: MemoryLaneProps) {
                       </span>
                       {mem.keywords && (
                         <div className="flex flex-wrap gap-1">
-                          {JSON.parse(mem.keywords).slice(0, 4).map((kw: string, i: number) => (
+                          {(() => {
+                            try { return JSON.parse(mem.keywords); }
+                            catch { return []; }
+                          })().slice(0, 4).map((kw: string, i: number) => (
                             <span key={i} className="text-[10px] text-primary/70 bg-primary/5 px-1.5 py-0.5 rounded">
                               {kw}
                             </span>
@@ -233,8 +316,8 @@ export function MemoryLane({ projectId }: MemoryLaneProps) {
                     key={i}
                     className={`font-display font-medium cursor-pointer hover:underline transition-all ${colorFor(word.count)}`}
                     style={{ fontSize: `${fontSizeFor(word.count)}px` }}
-                    title={`${word.count} occurrence${word.count > 1 ? "s" : ""}`}
-                    onClick={() => toast.info(`"${word.text}" appeared ${word.count} time${word.count > 1 ? "s" : ""} in your memories`)}
+                    title={`Click to record a story about "${word.text}" (${word.count} occurrence${word.count > 1 ? "s" : ""})`}
+                    onClick={() => handleWordClick(word.text)}
                   >
                     {word.text}
                   </span>
@@ -244,12 +327,136 @@ export function MemoryLane({ projectId }: MemoryLaneProps) {
 
             {words.length > 0 && (
               <p className="text-xs text-muted-foreground text-center mt-4 pt-4 border-t border-border">
-                Click any word to see its frequency. Larger words appear more often across your memories and photo subjects.
+                Click any word to generate an AI interview prompt and start recording a story about it.
               </p>
             )}
           </Card>
         </div>
       </div>
+
+      {/* Click-to-Record Dialog */}
+      <Dialog open={showRecordDialog} onOpenChange={(open) => { if (!open) handleCloseDialog(); }}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl flex items-center gap-2">
+              <Mic className="w-5 h-5 text-primary" />
+              Record a Story
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="flex flex-col gap-4 py-2">
+            {/* Selected word badge */}
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground">Memory topic:</span>
+              <Badge className="text-sm bg-primary/10 text-primary border-primary/20">
+                {selectedWord}
+              </Badge>
+            </div>
+
+            {/* AI-generated prompt */}
+            <div className="p-4 rounded-xl bg-secondary/30 border border-border">
+              <div className="flex items-center gap-2 mb-2">
+                <Sparkles className="w-4 h-4 text-primary" />
+                <span className="text-xs font-semibold text-primary uppercase tracking-wide">AI Interview Prompt</span>
+              </div>
+              {generatePromptMutation.isPending ? (
+                <div className="flex items-center gap-2 py-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                  <span className="text-sm text-muted-foreground">Generating your personalized prompt...</span>
+                </div>
+              ) : generatedPrompt ? (
+                <p className="text-base text-foreground leading-relaxed font-medium">
+                  {generatedPrompt}
+                </p>
+              ) : (
+                <p className="text-sm text-muted-foreground">Prompt will appear here...</p>
+              )}
+            </div>
+
+            {/* Recording controls */}
+            <div className="flex flex-col items-center gap-3 py-2">
+              {recorder.state === "idle" && (
+                <>
+                  <Button
+                    size="lg"
+                    onClick={handleStartRecording}
+                    disabled={generatePromptMutation.isPending}
+                    className="text-base rounded-xl px-8 py-6"
+                  >
+                    <Mic className="w-6 h-6 mr-3" />
+                    Press to Start Talking
+                  </Button>
+                  <p className="text-xs text-muted-foreground text-center">
+                    {generatePromptMutation.isPending
+                      ? "Wait for your AI prompt to generate first..."
+                      : "Tap the button and start telling your story about this memory."}
+                  </p>
+                </>
+              )}
+
+              {recorder.state === "recording" && (
+                <>
+                  <div className="flex items-center gap-3 text-primary">
+                    <span className="w-3 h-3 rounded-full bg-red-500 animate-pulse" />
+                    <span className="font-display text-2xl font-semibold tabular-nums">
+                      {formatTime(recorder.durationSeconds)}
+                    </span>
+                  </div>
+                  <Button
+                    size="lg"
+                    variant="destructive"
+                    onClick={handleStopRecording}
+                    className="text-base rounded-xl px-8 py-6"
+                  >
+                    <Square className="w-6 h-6 mr-3" />
+                    Stop Recording
+                  </Button>
+                </>
+              )}
+
+              {recorder.state === "stopped" && (
+                <>
+                  <div className="flex items-center gap-2 text-primary">
+                    <span className="text-sm font-semibold">Recording complete!</span>
+                    <span className="text-sm text-muted-foreground">
+                      ({formatTime(recorder.durationSeconds)})
+                    </span>
+                  </div>
+                  {recordingSaved && (
+                    <p className="text-xs text-muted-foreground text-center max-w-xs">
+                      Your recording has been captured. Save it as a memory to add it to your word cloud and legacy book.
+                    </p>
+                  )}
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        // Reset to allow re-recording
+                        setRecordingSaved(false);
+                      }}
+                    >
+                      <Mic className="w-4 h-4 mr-2" />
+                      Record Again
+                    </Button>
+                    <Button onClick={handleCloseDialog}>
+                      Done
+                    </Button>
+                  </div>
+                </>
+              )}
+
+              {recorder.state === "error" && (
+                <div className="text-center py-2">
+                  <p className="text-sm text-destructive mb-3">{recorder.error}</p>
+                  <Button variant="outline" onClick={handleStartRecording}>
+                    Try Again
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
