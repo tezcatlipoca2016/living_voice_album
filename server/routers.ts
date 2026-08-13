@@ -39,12 +39,29 @@ import {
   createMindMapNode,
   updateMindMapNode,
   deleteMindMapNode,
+  getFamilyMembersByProjectId,
+  getFamilyMemberById,
+  createFamilyMember,
+  updateFamilyMember,
+  deleteFamilyMember,
+  getChapterPersonTagsByChapterId,
+  getChapterTagsWithMembersByProjectId,
+  createChapterPersonTag,
+  deleteChapterPersonTag,
+  getShareLinkById,
+  getShareLinksByProjectId,
+  getShareLinkByToken,
+  createShareLink,
+  getShareLinkChapterIds,
+  revokeShareLink,
+  getProjectForPublicShare,
 } from "./db";
-import { storagePut } from "./storage";
+import { storagePut, storageGetSignedUrl } from "./storage";
 import { transcribeAudio } from "./_core/voiceTranscription";
 import { invokeLLM } from "./_core/llm";
 import { sdk } from "./_core/sdk";
 import QRCode from "qrcode";
+import { nanoid } from "nanoid";
 
 export const appRouter = router({
   system: systemRouter,
@@ -947,6 +964,233 @@ Return the result as a JSON object with this exact structure:
       .mutation(async ({ ctx, input }) => {
         await deleteMindMapNode(input.id);
         return { success: true } as const;
+      }),
+  }),
+
+  // ─── Family-member tags ───
+  familyMembers: router({
+    list: protectedProcedure
+      .input(z.object({ projectId: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        return getFamilyMembersByProjectId(input.projectId);
+      }),
+
+    create: protectedProcedure
+      .input(z.object({
+        projectId: z.number(),
+        name: z.string().min(1).max(255),
+        relationship: z.string().max(128).optional(),
+        color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        return createFamilyMember({
+          projectId: input.projectId,
+          name: input.name,
+          relationship: input.relationship,
+          color: input.color,
+        });
+      }),
+
+    update: protectedProcedure
+      .input(z.object({
+        id: z.number(),
+        name: z.string().min(1).max(255).optional(),
+        relationship: z.string().max(128).nullable().optional(),
+        color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const member = await getFamilyMemberById(input.id);
+        if (!member) throw new Error("Family member not found");
+        const project = await getProjectById(member.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        return updateFamilyMember(input.id, {
+          name: input.name,
+          relationship: input.relationship,
+          color: input.color,
+        });
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const member = await getFamilyMemberById(input.id);
+        if (!member) throw new Error("Family member not found");
+        const project = await getProjectById(member.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        await deleteFamilyMember(input.id);
+        return { success: true } as const;
+      }),
+  }),
+
+  chapterTags: router({
+    list: protectedProcedure
+      .input(z.object({ projectId: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        return getChapterTagsWithMembersByProjectId(input.projectId);
+      }),
+
+    create: protectedProcedure
+      .input(z.object({
+        chapterId: z.number(),
+        personId: z.number(),
+        assetType: z.enum(["photo", "media", "both"]).default("both"),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const [chapter, member] = await Promise.all([
+          getChapterById(input.chapterId),
+          getFamilyMemberById(input.personId),
+        ]);
+        if (!chapter || !member || chapter.projectId !== member.projectId) {
+          throw new Error("Invalid chapter or family member");
+        }
+        const project = await getProjectById(chapter.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        return createChapterPersonTag({
+          chapterId: input.chapterId,
+          personId: input.personId,
+          assetType: input.assetType,
+        });
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        // Resolve the tag through project-scoped data before deleting it.
+        const projects = await getProjectsByUserId(ctx.user.id);
+        for (const project of projects) {
+          const tags = await getChapterTagsWithMembersByProjectId(project.id);
+          if (tags.some(tag => tag.id === input.id)) {
+            await deleteChapterPersonTag(input.id);
+            return { success: true } as const;
+          }
+        }
+        throw new Error("Tag not found");
+      }),
+  }),
+
+  // ─── Revocable private family sharing ───
+  shareLinks: router({
+    list: protectedProcedure
+      .input(z.object({ projectId: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        const links = await getShareLinksByProjectId(input.projectId);
+        return Promise.all(links.map(async link => ({
+          ...link,
+          chapterIds: await getShareLinkChapterIds(link.id),
+        })));
+      }),
+
+    create: protectedProcedure
+      .input(z.object({
+        projectId: z.number(),
+        chapterIds: z.array(z.number()).min(1),
+        label: z.string().max(255).optional(),
+        includeMemoryLane: z.boolean().default(true),
+        expiresInDays: z.number().int().min(1).max(365).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        const projectChapters = await getChaptersByProjectId(input.projectId);
+        const validIds = new Set(projectChapters.map(chapter => chapter.id));
+        if (input.chapterIds.some(id => !validIds.has(id))) {
+          throw new Error("A selected story does not belong to this project");
+        }
+        const expiresAt = input.expiresInDays
+          ? new Date(Date.now() + input.expiresInDays * 24 * 60 * 60 * 1000)
+          : undefined;
+        return createShareLink({
+          projectId: input.projectId,
+          createdByUserId: ctx.user.id,
+          token: nanoid(40),
+          label: input.label,
+          includeMemoryLane: input.includeMemoryLane,
+          expiresAt,
+        }, input.chapterIds);
+      }),
+
+    revoke: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const link = await getShareLinkById(input.id);
+        if (!link) throw new Error("Share link not found");
+        const project = await getProjectById(link.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        return revokeShareLink(input.id);
+      }),
+  }),
+
+  shared: router({
+    view: publicProcedure
+      .input(z.object({ token: z.string().min(20).max(128) }))
+      .query(async ({ input }) => {
+        const link = await getShareLinkByToken(input.token);
+        const expired = link?.expiresAt && link.expiresAt.getTime() < Date.now();
+        if (!link || link.revokedAt || expired) {
+          throw new Error("This private family link is no longer available");
+        }
+
+        const [project, chapterIds] = await Promise.all([
+          getProjectForPublicShare(link.projectId),
+          getShareLinkChapterIds(link.id),
+        ]);
+        if (!project) throw new Error("Shared project is unavailable");
+
+        const allChapters = await getChaptersByProjectId(link.projectId);
+        const selectedChapters = allChapters.filter(chapter => chapterIds.includes(chapter.id));
+        const sharedStories = await Promise.all(selectedChapters.map(async chapter => ({
+          id: chapter.id,
+          promptText: chapter.promptText,
+          chapterTitle: chapter.chapterTitle,
+          chapterSummary: chapter.chapterSummary,
+          transcript: chapter.transcript,
+          mediaType: chapter.mediaType,
+          durationSeconds: chapter.durationSeconds,
+          photoUrl: chapter.photoKey ? await storageGetSignedUrl(chapter.photoKey) : null,
+          mediaUrl: chapter.mediaKey ? await storageGetSignedUrl(chapter.mediaKey) : null,
+        })));
+
+        let words: Array<{ text: string; count: number }> = [];
+        if (link.includeMemoryLane) {
+          const [memories, nodes] = await Promise.all([
+            getMemoriesByProjectId(link.projectId),
+            getMindMapNodesByProjectId(link.projectId),
+          ]);
+          const counts: Record<string, number> = {};
+          for (const memory of memories) {
+            if (!memory.keywords) continue;
+            try {
+              for (const keyword of JSON.parse(memory.keywords) as string[]) {
+                const normalized = keyword.trim().toLowerCase();
+                if (normalized) counts[normalized] = (counts[normalized] || 0) + 1;
+              }
+            } catch { /* Ignore malformed keyword records. */ }
+          }
+          for (const node of nodes) {
+            const label = node.label.trim().toLowerCase();
+            if (label) counts[label] = (counts[label] || 0) + 2;
+          }
+          words = Object.entries(counts)
+            .map(([text, count]) => ({ text, count }))
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 60);
+        }
+
+        return {
+          project: { title: project.title, recipientName: project.recipientName },
+          shareLabel: link.label,
+          includeMemoryLane: link.includeMemoryLane,
+          stories: sharedStories,
+          words,
+        };
       }),
   }),
 

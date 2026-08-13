@@ -89,3 +89,15 @@
 - [x] Add image, text, and QR code elements to book pages
 - [x] Page navigation (previous/next) in layout editor
 - [x] 21 vitest tests passing (7 new tests for saveTranscript, bookPages, pageElements)
+
+## Phase 11: Export, Private Sharing, and Person Tags
+
+- [x] Database: person tags and secure share-link records with expiration and revocation support
+- [x] Backend: person tag CRUD and tag assignment to chapter photos and recordings
+- [x] Backend: secure public share-link creation, validation, revocation, and scoped story access
+- [x] Frontend: high-quality legacy book PDF export and offline audio backup manifest
+- [x] Frontend: export center for PDF legacy book and all-audio MP3 backup downloads
+- [x] Frontend: private sharing controls and read-only family story viewer
+- [x] Frontend: person tag picker and dashboard filters for related photos and audio stories
+- [x] Tests: sharing authorization and person tag procedures
+- [x] Tests: client export eligibility and safe backup file naming helpers

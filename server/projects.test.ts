@@ -281,6 +281,28 @@ vi.mock("./db", () => ({
     createdAt: new Date(),
   }),
   deleteMindMapNode: vi.fn().mockResolvedValue(undefined),
+  getFamilyMembersByProjectId: vi.fn().mockResolvedValue([
+    { id: 1, projectId: 1, name: "Grandma Rose", relationship: "Grandmother", color: "#8b2727", createdAt: new Date() },
+  ]),
+  getFamilyMemberById: vi.fn().mockResolvedValue({ id: 1, projectId: 1, name: "Grandma Rose", relationship: "Grandmother", color: "#8b2727", createdAt: new Date() }),
+  createFamilyMember: vi.fn().mockResolvedValue({ id: 2, projectId: 1, name: "Grandpa Joe", relationship: "Grandfather", color: "#316c66", createdAt: new Date() }),
+  updateFamilyMember: vi.fn().mockResolvedValue({ id: 1, projectId: 1, name: "Rosemary", relationship: "Grandmother", color: "#8b2727", createdAt: new Date() }),
+  deleteFamilyMember: vi.fn().mockResolvedValue(undefined),
+  getChapterPersonTagsByChapterId: vi.fn().mockResolvedValue([]),
+  getChapterTagsWithMembersByProjectId: vi.fn().mockResolvedValue([
+    { id: 1, chapterId: 1, personId: 1, assetType: "both", createdAt: new Date(), person: { id: 1, projectId: 1, name: "Grandma Rose", relationship: "Grandmother", color: "#8b2727", createdAt: new Date() } },
+  ]),
+  createChapterPersonTag: vi.fn().mockResolvedValue({ id: 2, chapterId: 1, personId: 1, assetType: "media", createdAt: new Date() }),
+  deleteChapterPersonTag: vi.fn().mockResolvedValue(undefined),
+  getShareLinkById: vi.fn().mockResolvedValue({ id: 1, projectId: 1, createdByUserId: 1, token: "private-family-share-token-1234567890", label: "For Aunt Marie", includeMemoryLane: true, expiresAt: null, revokedAt: null, createdAt: new Date() }),
+  getShareLinksByProjectId: vi.fn().mockResolvedValue([
+    { id: 1, projectId: 1, createdByUserId: 1, token: "private-family-share-token-1234567890", label: "For Aunt Marie", includeMemoryLane: true, expiresAt: null, revokedAt: null, createdAt: new Date() },
+  ]),
+  getShareLinkByToken: vi.fn().mockResolvedValue({ id: 1, projectId: 1, createdByUserId: 1, token: "private-family-share-token-1234567890", label: "For Aunt Marie", includeMemoryLane: true, expiresAt: null, revokedAt: null, createdAt: new Date() }),
+  createShareLink: vi.fn().mockResolvedValue({ id: 2, projectId: 1, createdByUserId: 1, token: "new-private-family-share-token-123456", label: "For cousins", includeMemoryLane: true, expiresAt: null, revokedAt: null, createdAt: new Date() }),
+  getShareLinkChapterIds: vi.fn().mockResolvedValue([1]),
+  revokeShareLink: vi.fn().mockResolvedValue({ id: 1, projectId: 1, createdByUserId: 1, token: "private-family-share-token-1234567890", label: "For Aunt Marie", includeMemoryLane: true, expiresAt: null, revokedAt: new Date(), createdAt: new Date() }),
+  getProjectForPublicShare: vi.fn().mockResolvedValue({ id: 1, userId: 1, title: "Grandma's Stories", recipientName: "Rosemary Johnson", status: "draft", createdAt: new Date(), updatedAt: new Date() }),
 }));
 
 // Mock storage
@@ -289,6 +311,7 @@ vi.mock("./storage", () => ({
     key: "test-key",
     url: "/manus-storage/test-key",
   }),
+  storageGetSignedUrl: vi.fn().mockResolvedValue("https://signed.example.com/story.mp3"),
 }));
 
 // Mock qrcode
@@ -712,5 +735,46 @@ describe("wordCloud.generatePrompt", () => {
     expect(result.prompt).toBeDefined();
     expect(result.keyword).toBe("zoo");
     expect(result.prompt).toContain("zoo");
+  });
+});
+
+describe("familyMembers.create", () => {
+  it("creates a reusable family-member tag for a project", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.familyMembers.create({ projectId: 1, name: "Grandpa Joe", relationship: "Grandfather", color: "#316c66" });
+    expect(result?.name).toBe("Grandpa Joe");
+    expect(result?.projectId).toBe(1);
+  });
+});
+
+describe("chapterTags.create", () => {
+  it("assigns a person tag to a chapter recording", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.chapterTags.create({ chapterId: 1, personId: 1, assetType: "media" });
+    expect(result?.chapterId).toBe(1);
+    expect(result?.assetType).toBe("media");
+  });
+});
+
+describe("shareLinks.create", () => {
+  it("creates a revocable private link scoped to selected stories", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.shareLinks.create({ projectId: 1, chapterIds: [1], label: "For cousins", includeMemoryLane: true, expiresInDays: 30 });
+    expect(result?.projectId).toBe(1);
+    expect(result?.token).toContain("private-family-share-token");
+  });
+});
+
+describe("shared.view", () => {
+  it("returns only token-authorized stories and a read-only Memory Lane", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.shared.view({ token: "private-family-share-token-1234567890" });
+    expect(result.project.title).toBe("Grandma's Stories");
+    expect(result.stories).toHaveLength(1);
+    expect(result.words.some(word => word.text === "zoo")).toBe(true);
   });
 });

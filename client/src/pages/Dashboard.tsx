@@ -7,6 +7,9 @@ import { AIPromptGenerator } from "@/components/AIPromptGenerator";
 import { BookLayoutEditor } from "@/components/BookLayoutEditor";
 import { PhotoMindMap } from "@/components/PhotoMindMap";
 import { MemoryLane } from "@/components/MemoryLane";
+import { ExportCenter } from "@/components/ExportCenter";
+import { ShareCenter } from "@/components/ShareCenter";
+import { TagManager } from "@/components/TagManager";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -33,11 +36,14 @@ import {
   Layout,
   Brain,
   Cloud,
+  Download,
+  Share2,
+  Tags,
 } from "lucide-react";
 import { toast } from "sonner";
 import { startLogin } from "@/const";
 
-type View = "overview" | "record" | "tracker" | "prompts" | "ai" | "layout" | "mindmap" | "memory";
+type View = "overview" | "record" | "tracker" | "prompts" | "ai" | "layout" | "mindmap" | "memory" | "export" | "sharing" | "people";
 
 export default function Dashboard() {
   const { user, loading } = useAuth();
@@ -404,6 +410,18 @@ export default function Dashboard() {
                 <Cloud className="w-4 h-4 mr-2" />
                 Memory Lane
               </Button>
+              <Button variant="outline" size="sm" onClick={() => setView("people")}>
+                <Tags className="w-4 h-4 mr-2" />
+                People Tags
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setView("sharing")}>
+                <Share2 className="w-4 h-4 mr-2" />
+                Share
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setView("export")}>
+                <Download className="w-4 h-4 mr-2" />
+                Export
+              </Button>
             </div>
           </div>
 
@@ -631,6 +649,51 @@ export default function Dashboard() {
           </div>
 
           <MemoryLane projectId={selectedProjectId} />
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ─── Export View ───
+  if (view === "export" && selectedProjectId && selectedProject) {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button>
+            <Button variant="outline" size="sm" onClick={() => setView("sharing")}><Share2 className="w-4 h-4 mr-2" />Private Sharing</Button>
+          </div>
+          <ExportCenter project={{ title: selectedProject.title, recipientName: selectedProject.recipientName || null }} chapters={chapters} />
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ─── Private Sharing View ───
+  if (view === "sharing" && selectedProjectId && selectedProject) {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button>
+            <Button variant="outline" size="sm" onClick={() => setView("export")}><Download className="w-4 h-4 mr-2" />Export & Backup</Button>
+          </div>
+          <ShareCenter projectId={selectedProjectId} projectTitle={selectedProject.title} chapters={chapters} />
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ─── People Tags View ───
+  if (view === "people" && selectedProjectId) {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button>
+            <Button variant="outline" size="sm" onClick={() => setView("sharing")}><Share2 className="w-4 h-4 mr-2" />Private Sharing</Button>
+          </div>
+          <TagManager projectId={selectedProjectId} chapters={chapters} />
         </div>
       </DashboardLayout>
     );

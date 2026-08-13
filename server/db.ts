@@ -1,6 +1,12 @@
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { chapters, InsertChapter, InsertProject, prompts, projects, users, InsertUser, customPrompts, InsertCustomPrompt, bookPages, InsertBookPage, pageElements, InsertPageElement, memories, InsertMemory, mindMapNodes, InsertMindMapNode } from "../drizzle/schema";
+import {
+  chapters, InsertChapter, InsertProject, prompts, projects, users, InsertUser,
+  customPrompts, InsertCustomPrompt, bookPages, InsertBookPage, pageElements,
+  InsertPageElement, memories, InsertMemory, mindMapNodes, InsertMindMapNode,
+  familyMembers, InsertFamilyMember, chapterPersonTags, InsertChapterPersonTag,
+  shareLinks, InsertShareLink, shareLinkChapters,
+} from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -404,4 +410,137 @@ export async function deleteMindMapNode(id: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   await db.delete(mindMapNodes).where(eq(mindMapNodes.id, id));
+}
+
+// ─── Family member tags ───
+
+export async function getFamilyMembersByProjectId(projectId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return db.select().from(familyMembers).where(eq(familyMembers.projectId, projectId));
+}
+
+export async function getFamilyMemberById(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const rows = await db.select().from(familyMembers).where(eq(familyMembers.id, id)).limit(1);
+  return rows[0];
+}
+
+export async function createFamilyMember(member: InsertFamilyMember) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(familyMembers).values(member);
+  const insertId = (result as any)[0]?.insertId;
+  return getFamilyMemberById(insertId);
+}
+
+export async function updateFamilyMember(id: number, updates: { name?: string; relationship?: string | null; color?: string }) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const setValues: Record<string, unknown> = {};
+  if (updates.name !== undefined) setValues.name = updates.name;
+  if (updates.relationship !== undefined) setValues.relationship = updates.relationship;
+  if (updates.color !== undefined) setValues.color = updates.color;
+  if (Object.keys(setValues).length === 0) return getFamilyMemberById(id);
+  await db.update(familyMembers).set(setValues).where(eq(familyMembers.id, id));
+  return getFamilyMemberById(id);
+}
+
+export async function deleteFamilyMember(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(chapterPersonTags).where(eq(chapterPersonTags.personId, id));
+  await db.delete(familyMembers).where(eq(familyMembers.id, id));
+}
+
+export async function getChapterPersonTagsByChapterId(chapterId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return db.select().from(chapterPersonTags).where(eq(chapterPersonTags.chapterId, chapterId));
+}
+
+export async function getChapterTagsWithMembersByProjectId(projectId: number) {
+  const projectChapters = await getChaptersByProjectId(projectId);
+  const chapterIds = new Set(projectChapters.map(chapter => chapter.id));
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const [allTags, members] = await Promise.all([
+    db.select().from(chapterPersonTags),
+    getFamilyMembersByProjectId(projectId),
+  ]);
+  const memberById = new Map(members.map(member => [member.id, member]));
+  return allTags
+    .filter(tag => chapterIds.has(tag.chapterId))
+    .map(tag => ({ ...tag, person: memberById.get(tag.personId) }))
+    .filter((tag): tag is typeof tag & { person: NonNullable<typeof tag.person> } => Boolean(tag.person));
+}
+
+export async function createChapterPersonTag(tag: InsertChapterPersonTag) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(chapterPersonTags).values(tag);
+  const insertId = (result as any)[0]?.insertId;
+  const rows = await db.select().from(chapterPersonTags).where(eq(chapterPersonTags.id, insertId)).limit(1);
+  return rows[0];
+}
+
+export async function deleteChapterPersonTag(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(chapterPersonTags).where(eq(chapterPersonTags.id, id));
+}
+
+// ─── Private share links ───
+
+export async function getShareLinkById(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const rows = await db.select().from(shareLinks).where(eq(shareLinks.id, id)).limit(1);
+  return rows[0];
+}
+
+export async function getShareLinksByProjectId(projectId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return db.select().from(shareLinks).where(eq(shareLinks.projectId, projectId));
+}
+
+export async function getShareLinkByToken(token: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const rows = await db.select().from(shareLinks).where(eq(shareLinks.token, token)).limit(1);
+  return rows[0];
+}
+
+export async function createShareLink(link: InsertShareLink, chapterIds: number[]) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(shareLinks).values(link);
+  const shareLinkId = (result as any)[0]?.insertId as number;
+  if (chapterIds.length > 0) {
+    await db.insert(shareLinkChapters).values(chapterIds.map(chapterId => ({ shareLinkId, chapterId })));
+  }
+  return getShareLinkById(shareLinkId);
+}
+
+export async function getShareLinkChapterIds(shareLinkId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const rows = await db.select().from(shareLinkChapters).where(eq(shareLinkChapters.shareLinkId, shareLinkId));
+  return rows.map(row => row.chapterId);
+}
+
+export async function revokeShareLink(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(shareLinks).set({ revokedAt: new Date() }).where(eq(shareLinks.id, id));
+  return getShareLinkById(id);
+}
+
+export async function getProjectForPublicShare(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const rows = await db.select().from(projects).where(eq(projects.id, id)).limit(1);
+  return rows[0];
 }

@@ -75,6 +75,65 @@ export type Chapter = typeof chapters.$inferSelect;
 export type InsertChapter = typeof chapters.$inferInsert;
 
 /**
+ * Family members represented in a legacy book. These become reusable tags for
+ * related chapter photos and recorded stories.
+ */
+export const familyMembers = mysqlTable("familyMembers", {
+  id: int("id").autoincrement().primaryKey(),
+  projectId: int("projectId").notNull(),
+  name: varchar("name", { length: 255 }).notNull(),
+  relationship: varchar("relationship", { length: 128 }),
+  color: varchar("color", { length: 32 }).default("#8b2727").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type FamilyMember = typeof familyMembers.$inferSelect;
+export type InsertFamilyMember = typeof familyMembers.$inferInsert;
+
+/**
+ * Links a family member to a chapter's photo, recording, or both assets.
+ */
+export const chapterPersonTags = mysqlTable("chapterPersonTags", {
+  id: int("id").autoincrement().primaryKey(),
+  chapterId: int("chapterId").notNull(),
+  personId: int("personId").notNull(),
+  assetType: mysqlEnum("assetType", ["photo", "media", "both"]).default("both").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type ChapterPersonTag = typeof chapterPersonTags.$inferSelect;
+export type InsertChapterPersonTag = typeof chapterPersonTags.$inferInsert;
+
+/**
+ * Revocable, token-based private shares. A link may include the project word
+ * cloud plus only the chapters explicitly attached through shareLinkChapters.
+ */
+export const shareLinks = mysqlTable("shareLinks", {
+  id: int("id").autoincrement().primaryKey(),
+  projectId: int("projectId").notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  token: varchar("token", { length: 128 }).notNull().unique(),
+  label: varchar("label", { length: 255 }),
+  includeMemoryLane: boolean("includeMemoryLane").default(true).notNull(),
+  expiresAt: timestamp("expiresAt"),
+  revokedAt: timestamp("revokedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type ShareLink = typeof shareLinks.$inferSelect;
+export type InsertShareLink = typeof shareLinks.$inferInsert;
+
+export const shareLinkChapters = mysqlTable("shareLinkChapters", {
+  id: int("id").autoincrement().primaryKey(),
+  shareLinkId: int("shareLinkId").notNull(),
+  chapterId: int("chapterId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type ShareLinkChapter = typeof shareLinkChapters.$inferSelect;
+export type InsertShareLinkChapter = typeof shareLinkChapters.$inferInsert;
+
+/**
  * Curated interview prompts available to all users.
  * These are the guided questions shown in the carousel.
  */
