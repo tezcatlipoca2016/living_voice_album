@@ -11,6 +11,14 @@ vi.mock("./db", () => ({
       title: "Grandma's Stories",
       recipientName: "Rosemary Johnson",
       status: "draft",
+      coverTheme: "heritage",
+      dedicationTitle: null,
+      dedicationText: null,
+      printReviewAcknowledged: false,
+      privacyMode: "private",
+      privateSharingEnabled: true,
+      backupReminderDays: 30,
+      lastBackupAt: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     },
@@ -21,6 +29,14 @@ vi.mock("./db", () => ({
     title: "Grandma's Stories",
     recipientName: "Rosemary Johnson",
     status: "draft",
+    coverTheme: "heritage",
+    dedicationTitle: null,
+    dedicationText: null,
+    printReviewAcknowledged: false,
+    privacyMode: "invite_only",
+    privateSharingEnabled: true,
+    backupReminderDays: 30,
+    lastBackupAt: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   }),
@@ -69,6 +85,10 @@ vi.mock("./db", () => ({
     transcriptLanguage: "en",
     chapterTitle: null,
     chapterSummary: null,
+    photoCaption: null,
+    storyLocation: null,
+    storyYear: null,
+    storyDateLabel: null,
     status: "empty",
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -107,6 +127,10 @@ vi.mock("./db", () => ({
     transcriptLanguage: "en",
     chapterTitle: "Garden Memories with Grandmother",
     chapterSummary: "A cherished memory of learning to plant tomatoes in the family garden.",
+    photoCaption: "Rosemary in the family garden.",
+    storyLocation: "Chicago, Illinois",
+    storyYear: 1962,
+    storyDateLabel: "Summer 1962",
     status: "photo_only",
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -126,6 +150,7 @@ vi.mock("./db", () => ({
   }),
   deleteProject: vi.fn().mockResolvedValue(undefined),
   deleteChapter: vi.fn().mockResolvedValue(undefined),
+  reorderChapters: vi.fn().mockResolvedValue([{ id: 1, projectId: 1, slotNumber: 1 }]),
   getCustomPromptsByUserId: vi.fn().mockResolvedValue([
     {
       id: 1,
@@ -302,7 +327,28 @@ vi.mock("./db", () => ({
   createShareLink: vi.fn().mockResolvedValue({ id: 2, projectId: 1, createdByUserId: 1, token: "new-private-family-share-token-123456", label: "For cousins", includeMemoryLane: true, expiresAt: null, revokedAt: null, createdAt: new Date() }),
   getShareLinkChapterIds: vi.fn().mockResolvedValue([1]),
   revokeShareLink: vi.fn().mockResolvedValue({ id: 1, projectId: 1, createdByUserId: 1, token: "private-family-share-token-1234567890", label: "For Aunt Marie", includeMemoryLane: true, expiresAt: null, revokedAt: new Date(), createdAt: new Date() }),
-  getProjectForPublicShare: vi.fn().mockResolvedValue({ id: 1, userId: 1, title: "Grandma's Stories", recipientName: "Rosemary Johnson", status: "draft", createdAt: new Date(), updatedAt: new Date() }),
+  getProjectForPublicShare: vi.fn().mockResolvedValue({ id: 1, userId: 1, title: "Grandma's Stories", recipientName: "Rosemary Johnson", status: "draft", privacyMode: "invite_only", privateSharingEnabled: true, createdAt: new Date(), updatedAt: new Date() }),
+  getTimelineEntriesByProjectId: vi.fn().mockResolvedValue([{ id: 1, projectId: 1, chapterId: 1, title: "Garden summers", dateLabel: "Summer 1962", year: 1962, description: "Planting tomatoes together.", sourceType: "chapter", sortOrder: 0, createdAt: new Date(), updatedAt: new Date() }]),
+  getTimelineEntryById: vi.fn().mockResolvedValue({ id: 1, projectId: 1, chapterId: 1, title: "Garden summers", dateLabel: "Summer 1962", year: 1962, description: "Planting tomatoes together.", sourceType: "chapter", sortOrder: 0, createdAt: new Date(), updatedAt: new Date() }),
+  createTimelineEntry: vi.fn().mockResolvedValue({ id: 2, projectId: 1, chapterId: null, title: "Pepsi Cup", dateLabel: "Fall 1998", year: 1998, description: "A championship year.", sourceType: "manual", sortOrder: 0, createdAt: new Date(), updatedAt: new Date() }),
+  updateTimelineEntry: vi.fn().mockResolvedValue({ id: 1, projectId: 1, title: "Garden summers", dateLabel: "Summer 1962", year: 1962, description: "Updated", sourceType: "chapter", sortOrder: 0, createdAt: new Date(), updatedAt: new Date() }),
+  deleteTimelineEntry: vi.fn().mockResolvedValue(undefined),
+  getCollaboratorsByProjectId: vi.fn().mockResolvedValue([{ id: 1, projectId: 1, name: "Aunt Marie", email: "marie@example.com", role: "contributor", status: "invited", createdAt: new Date() }]),
+  getCollaboratorById: vi.fn().mockResolvedValue({ id: 1, projectId: 1, name: "Aunt Marie", email: "marie@example.com", role: "contributor", status: "invited", createdAt: new Date() }),
+  createCollaborator: vi.fn().mockResolvedValue({ id: 2, projectId: 1, name: "Uncle Joe", email: null, role: "viewer", status: "invited", createdAt: new Date() }),
+  updateCollaborator: vi.fn().mockResolvedValue({ id: 1, projectId: 1, name: "Aunt Marie", email: "marie@example.com", role: "editor", status: "active", createdAt: new Date() }),
+  deleteCollaborator: vi.fn().mockResolvedValue(undefined),
+  getContributionRequestsByProjectId: vi.fn().mockResolvedValue([{ id: 1, projectId: 1, collaboratorId: 1, subject: "Share a soccer photo", instructions: "Tell us who is in it.", dueLabel: "Sunday", status: "open", createdAt: new Date(), updatedAt: new Date() }]),
+  getContributionRequestById: vi.fn().mockResolvedValue({ id: 1, projectId: 1, collaboratorId: 1, subject: "Share a soccer photo", instructions: "Tell us who is in it.", dueLabel: "Sunday", status: "open", createdAt: new Date(), updatedAt: new Date() }),
+  createContributionRequest: vi.fn().mockResolvedValue({ id: 2, projectId: 1, collaboratorId: null, subject: "Find a zoo photo", instructions: null, dueLabel: null, status: "open", createdAt: new Date(), updatedAt: new Date() }),
+  updateContributionRequest: vi.fn().mockResolvedValue({ id: 1, projectId: 1, collaboratorId: 1, subject: "Share a soccer photo", instructions: "Tell us who is in it.", dueLabel: "Sunday", status: "complete", createdAt: new Date(), updatedAt: new Date() }),
+  deleteContributionRequest: vi.fn().mockResolvedValue(undefined),
+  getStoryReactionsByProjectId: vi.fn().mockResolvedValue([{ id: 1, projectId: 1, chapterId: 1, authorName: "Aunt Marie", reaction: "heart", message: "I love this memory.", createdAt: new Date() }]),
+  getStoryReactionById: vi.fn().mockResolvedValue({ id: 1, projectId: 1, chapterId: 1, authorName: "Aunt Marie", reaction: "heart", message: "I love this memory.", createdAt: new Date() }),
+  createStoryReaction: vi.fn().mockResolvedValue({ id: 2, projectId: 1, chapterId: 1, authorName: "Test User", reaction: "thanks", message: "Thank you for sharing.", createdAt: new Date() }),
+  deleteStoryReaction: vi.fn().mockResolvedValue(undefined),
+  getProjectActivityByProjectId: vi.fn().mockResolvedValue([{ id: 1, projectId: 1, actorName: "Test User", eventType: "project_created", description: "Created this legacy book project", createdAt: new Date() }]),
+  recordProjectActivity: vi.fn().mockResolvedValue({ id: 2, projectId: 1, actorName: "Test User", eventType: "project_updated", description: "Updated project settings", createdAt: new Date() }),
 }));
 
 // Mock storage
@@ -358,6 +404,9 @@ vi.mock("./_core/llm", () => ({
           },
         ],
       };
+    }
+    if (userMsg.includes("Return four distinct, concise follow-up questions")) {
+      return { choices: [{ message: { content: JSON.stringify({ questions: ["What did the garden smell like in summer?", "Who else shared those afternoons?", "What did your grandmother say while teaching you?", "Do you still grow tomatoes today?"] }) } }] };
     }
     return {
       choices: [
@@ -776,5 +825,131 @@ describe("shared.view", () => {
     expect(result.project.title).toBe("Grandma's Stories");
     expect(result.stories).toHaveLength(1);
     expect(result.words.some(word => word.text === "zoo")).toBe(true);
+  });
+});
+
+describe("chapters.generateFollowUps", () => {
+  it("creates four tailored questions from a completed transcript", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.chapters.generateFollowUps({ chapterId: 1 });
+    expect(result.questions).toHaveLength(4);
+    expect(result.questions[0]).toContain("garden");
+  });
+});
+
+describe("chapters.updateStoryMetadata", () => {
+  it("persists the caption, place, and date context for a story", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.chapters.updateStoryMetadata({ chapterId: 1, photoCaption: "In the garden", storyLocation: "Chicago", storyYear: 1962, storyDateLabel: "Summer 1962" });
+    expect(result?.storyYear).toBe(1962);
+    expect(result?.photoCaption).toContain("garden");
+  });
+});
+
+describe("timeline.create", () => {
+  it("creates a project timeline moment tied to a family milestone", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.timeline.create({ projectId: 1, title: "Pepsi Cup", year: 1998, dateLabel: "Fall 1998", description: "A championship year." });
+    expect(result?.title).toBe("Pepsi Cup");
+    expect(result?.year).toBe(1998);
+  });
+});
+
+describe("chapters.reorder", () => {
+  it("accepts a complete, project-scoped chapter order", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.chapters.reorder({ projectId: 1, chapterIds: [1] });
+    expect(result).toHaveLength(1);
+  });
+});
+
+describe("collaborators.create", () => {
+  it("adds a family contributor with a scoped role", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.collaborators.create({ projectId: 1, name: "Uncle Joe", role: "viewer" });
+    expect(result?.name).toBe("Uncle Joe");
+    expect(result?.role).toBe("viewer");
+  });
+});
+
+describe("contributionRequests.create", () => {
+  it("creates a private, focused family contribution request", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.contributionRequests.create({ projectId: 1, subject: "Find a zoo photo" });
+    expect(result?.subject).toBe("Find a zoo photo");
+    expect(result?.status).toBe("open");
+  });
+});
+
+describe("reactions.create", () => {
+  it("adds a private reaction to a chapter", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.reactions.create({ projectId: 1, chapterId: 1, reaction: "thanks", message: "Thank you for sharing." });
+    expect(result?.reaction).toBe("thanks");
+    expect(result?.message).toContain("Thank you");
+  });
+});
+
+describe("reliability.markBackup", () => {
+  it("records an offline backup acknowledgement for the project", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.reliability.markBackup({ projectId: 1 });
+    expect(result?.id).toBe(1);
+  });
+});
+
+describe("timeline management", () => {
+  it("lists, updates, and deletes private timeline entries", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    expect(await caller.timeline.list({ projectId: 1 })).toHaveLength(1);
+    expect((await caller.timeline.update({ id: 1, description: "Updated" }))?.description).toBe("Updated");
+    expect(await caller.timeline.delete({ id: 1 })).toEqual({ success: true });
+  });
+});
+
+describe("collaborator management", () => {
+  it("lists, updates, and deletes a collaborator scoped to the project", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    expect(await caller.collaborators.list({ projectId: 1 })).toHaveLength(1);
+    expect((await caller.collaborators.update({ id: 1, role: "editor", status: "active" }))?.role).toBe("editor");
+    expect(await caller.collaborators.delete({ id: 1 })).toEqual({ success: true });
+  });
+});
+
+describe("contribution request management", () => {
+  it("lists, updates, and deletes a private contribution request", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    expect(await caller.contributionRequests.list({ projectId: 1 })).toHaveLength(1);
+    expect((await caller.contributionRequests.update({ id: 1, status: "complete" }))?.status).toBe("complete");
+    expect(await caller.contributionRequests.delete({ id: 1 })).toEqual({ success: true });
+  });
+});
+
+describe("private reactions", () => {
+  it("lists and removes an owner-only story reaction", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    expect(await caller.reactions.list({ projectId: 1 })).toHaveLength(1);
+    expect(await caller.reactions.delete({ id: 1 })).toEqual({ success: true });
+  });
+});
+
+describe("reliability.activity", () => {
+  it("returns the private project activity history", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.reliability.activity({ projectId: 1 });
+    expect(result[0].eventType).toBe("project_created");
   });
 });

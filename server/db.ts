@@ -5,7 +5,10 @@ import {
   customPrompts, InsertCustomPrompt, bookPages, InsertBookPage, pageElements,
   InsertPageElement, memories, InsertMemory, mindMapNodes, InsertMindMapNode,
   familyMembers, InsertFamilyMember, chapterPersonTags, InsertChapterPersonTag,
-  shareLinks, InsertShareLink, shareLinkChapters,
+  shareLinks, InsertShareLink, shareLinkChapters, timelineEntries, InsertTimelineEntry,
+  projectCollaborators, InsertProjectCollaborator, contributionRequests, InsertContributionRequest,
+  storyReactions, InsertStoryReaction,
+  projectActivity, InsertProjectActivity,
 } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
@@ -119,13 +122,33 @@ export async function createProject(project: InsertProject) {
   return getProjectById(insertId, project.userId);
 }
 
-export async function updateProject(id: number, userId: number, updates: { title?: string; recipientName?: string; status?: string }) {
+export async function updateProject(id: number, userId: number, updates: {
+  title?: string;
+  recipientName?: string | null;
+  status?: string;
+  coverTheme?: string;
+  dedicationTitle?: string | null;
+  dedicationText?: string | null;
+  printReviewAcknowledged?: boolean;
+  privacyMode?: "private" | "invite_only";
+  privateSharingEnabled?: boolean;
+  backupReminderDays?: number;
+  lastBackupAt?: Date | null;
+}) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   const setValues: Record<string, unknown> = {};
   if (updates.title !== undefined) setValues.title = updates.title;
   if (updates.recipientName !== undefined) setValues.recipientName = updates.recipientName;
   if (updates.status !== undefined) setValues.status = updates.status;
+  if (updates.coverTheme !== undefined) setValues.coverTheme = updates.coverTheme;
+  if (updates.dedicationTitle !== undefined) setValues.dedicationTitle = updates.dedicationTitle;
+  if (updates.dedicationText !== undefined) setValues.dedicationText = updates.dedicationText;
+  if (updates.printReviewAcknowledged !== undefined) setValues.printReviewAcknowledged = updates.printReviewAcknowledged;
+  if (updates.privacyMode !== undefined) setValues.privacyMode = updates.privacyMode;
+  if (updates.privateSharingEnabled !== undefined) setValues.privateSharingEnabled = updates.privateSharingEnabled;
+  if (updates.backupReminderDays !== undefined) setValues.backupReminderDays = updates.backupReminderDays;
+  if (updates.lastBackupAt !== undefined) setValues.lastBackupAt = updates.lastBackupAt;
   if (Object.keys(setValues).length === 0) return getProjectById(id, userId);
   await db.update(projects).set(setValues).where(and(eq(projects.id, id), eq(projects.userId, userId)));
   return getProjectById(id, userId);
@@ -147,7 +170,8 @@ export async function deleteProject(id: number, userId: number) {
 export async function getChaptersByProjectId(projectId: number) {
   const db = await getDb();
   if (!db) return [];
-  return db.select().from(chapters).where(eq(chapters.projectId, projectId));
+  const rows = await db.select().from(chapters).where(eq(chapters.projectId, projectId));
+  return rows.sort((a, b) => a.slotNumber - b.slotNumber || a.id - b.id);
 }
 
 export async function getChapterById(id: number) {
@@ -176,6 +200,15 @@ export async function deleteChapter(id: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   await db.delete(chapters).where(eq(chapters.id, id));
+}
+
+export async function reorderChapters(projectId: number, chapterIds: number[]) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  for (let index = 0; index < chapterIds.length; index += 1) {
+    await db.update(chapters).set({ slotNumber: index + 1 }).where(and(eq(chapters.id, chapterIds[index]), eq(chapters.projectId, projectId)));
+  }
+  return getChaptersByProjectId(projectId);
 }
 
 // ─── Prompt queries ───
@@ -542,5 +575,154 @@ export async function getProjectForPublicShare(id: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   const rows = await db.select().from(projects).where(eq(projects.id, id)).limit(1);
+  return rows[0];
+}
+
+// ─── Timeline queries ───
+
+export async function getTimelineEntriesByProjectId(projectId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  const rows = await db.select().from(timelineEntries).where(eq(timelineEntries.projectId, projectId));
+  return rows.sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999) || a.sortOrder - b.sortOrder || a.id - b.id);
+}
+
+export async function getTimelineEntryById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const rows = await db.select().from(timelineEntries).where(eq(timelineEntries.id, id)).limit(1);
+  return rows[0];
+}
+
+export async function createTimelineEntry(entry: InsertTimelineEntry) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(timelineEntries).values(entry);
+  const id = (result as any)[0]?.insertId;
+  return getTimelineEntryById(id);
+}
+
+export async function updateTimelineEntry(id: number, updates: Partial<InsertTimelineEntry>) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(timelineEntries).set(updates).where(eq(timelineEntries.id, id));
+  return getTimelineEntryById(id);
+}
+
+export async function deleteTimelineEntry(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(timelineEntries).where(eq(timelineEntries.id, id));
+}
+
+// ─── Family collaboration queries ───
+
+export async function getCollaboratorsByProjectId(projectId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(projectCollaborators).where(eq(projectCollaborators.projectId, projectId));
+}
+
+export async function getCollaboratorById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const rows = await db.select().from(projectCollaborators).where(eq(projectCollaborators.id, id)).limit(1);
+  return rows[0];
+}
+
+export async function createCollaborator(value: InsertProjectCollaborator) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(projectCollaborators).values(value);
+  return getCollaboratorById((result as any)[0]?.insertId);
+}
+
+export async function updateCollaborator(id: number, updates: Partial<InsertProjectCollaborator>) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(projectCollaborators).set(updates).where(eq(projectCollaborators.id, id));
+  return getCollaboratorById(id);
+}
+
+export async function deleteCollaborator(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(projectCollaborators).where(eq(projectCollaborators.id, id));
+}
+
+export async function getContributionRequestsByProjectId(projectId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(contributionRequests).where(eq(contributionRequests.projectId, projectId));
+}
+
+export async function getContributionRequestById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const rows = await db.select().from(contributionRequests).where(eq(contributionRequests.id, id)).limit(1);
+  return rows[0];
+}
+
+export async function createContributionRequest(value: InsertContributionRequest) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(contributionRequests).values(value);
+  return getContributionRequestById((result as any)[0]?.insertId);
+}
+
+export async function updateContributionRequest(id: number, updates: Partial<InsertContributionRequest>) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(contributionRequests).set(updates).where(eq(contributionRequests.id, id));
+  return getContributionRequestById(id);
+}
+
+export async function deleteContributionRequest(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(contributionRequests).where(eq(contributionRequests.id, id));
+}
+
+export async function getStoryReactionsByProjectId(projectId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(storyReactions).where(eq(storyReactions.projectId, projectId));
+}
+
+export async function getStoryReactionById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const rows = await db.select().from(storyReactions).where(eq(storyReactions.id, id)).limit(1);
+  return rows[0];
+}
+
+export async function createStoryReaction(value: InsertStoryReaction) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(storyReactions).values(value);
+  return getStoryReactionById((result as any)[0]?.insertId);
+}
+
+export async function deleteStoryReaction(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(storyReactions).where(eq(storyReactions.id, id));
+}
+
+// ─── Private project activity ───
+
+export async function getProjectActivityByProjectId(projectId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  const rows = await db.select().from(projectActivity).where(eq(projectActivity.projectId, projectId));
+  return rows.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, 100);
+}
+
+export async function recordProjectActivity(value: InsertProjectActivity) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(projectActivity).values(value);
+  const id = (result as any)[0]?.insertId;
+  const rows = await db.select().from(projectActivity).where(eq(projectActivity.id, id)).limit(1);
   return rows[0];
 }

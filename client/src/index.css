@@ -203,3 +203,29 @@
     background: linear-gradient(to right, transparent, oklch(0.65 0.05 50 / 0.4), transparent);
   }
 }
+
+html.accessibility-large-text {
+  font-size: 112.5%;
+}
+
+html.accessibility-high-contrast {
+  --border: oklch(0.42 0.04 35);
+  --muted-foreground: oklch(0.32 0.02 35);
+}
+
+html.accessibility-high-contrast .text-muted-foreground {
+  color: oklch(0.28 0.02 35);
+}
+
+html.accessibility-high-contrast .border-border {
+  border-color: oklch(0.42 0.04 35);
+}
+
+html.accessibility-reduced-motion *,
+html.accessibility-reduced-motion *::before,
+html.accessibility-reduced-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+  transition-duration: 0.01ms !important;
+}

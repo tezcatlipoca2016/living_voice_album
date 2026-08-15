@@ -50,6 +50,34 @@
       "when": 1786598027968,
       "tag": "0006_bouncy_skrulls",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "5",
+      "when": 1786769745019,
+      "tag": "0007_pale_cobalt_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "5",
+      "when": 1786769953680,
+      "tag": "0008_mushy_payback",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "5",
+      "when": 1786770135481,
+      "tag": "0009_known_dark_beast",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "5",
+      "when": 1786770294727,
+      "tag": "0010_slippery_alex_power",
+      "breakpoints": true
     }
   ]
 }

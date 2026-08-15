@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { useMediaRecorder } from "@/hooks/useMediaRecorder";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
+import { StoryContextEditor } from "@/components/StoryContextEditor";
+import { FollowUpPrompts } from "@/components/FollowUpPrompts";
 import { toast } from "sonner";
 
 interface Chapter {
@@ -33,6 +35,10 @@ interface Chapter {
   transcriptLanguage: string | null;
   chapterTitle: string | null;
   chapterSummary: string | null;
+  photoCaption: string | null;
+  storyLocation: string | null;
+  storyYear: number | null;
+  storyDateLabel: string | null;
   status: "empty" | "photo_only" | "audio_only" | "complete";
 }
 
@@ -522,6 +528,8 @@ export function RecordingPortal({
         />
       </div>
 
+      <StoryContextEditor chapter={currentChapter} onUpdated={onChaptersUpdated} />
+
       {/* ─── Recording Playback (if completed) ─── */}
       {currentChapter.mediaUrl && !isRecording && (
         <div className="flex flex-col items-center gap-3 pt-4 border-t border-border/40">
@@ -692,6 +700,8 @@ export function RecordingPortal({
           )}
         </div>
       )}
+
+      {currentChapter.transcript && !isRecording && <FollowUpPrompts chapterId={currentChapter.id} />}
     </div>
   );
 }

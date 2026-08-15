@@ -101,3 +101,13 @@
 - [x] Frontend: person tag picker and dashboard filters for related photos and audio stories
 - [x] Tests: sharing authorization and person tag procedures
 - [x] Tests: client export eligibility and safe backup file naming helpers
+
+## Phase 12: Experience, Storytelling, Production, Collaboration, and Reliability
+
+- [x] Audit the existing dashboard, schema, and services to define the integrated scope for all five improvements
+- [x] Add guided first-time onboarding, accessibility preferences, and responsive dashboard refinements
+- [x] Add AI story follow-ups, personal timeline entries, and richer photo/story metadata
+- [x] Add book cover themes, chapter ordering, dedication content, page templates, and a final print review
+- [x] Add family contributor roles, contribution requests, and private story reactions
+- [x] Add project activity history, backup reminders, and configurable project privacy settings
+- [x] Expand automated tests for the new procedures and complete a final verification pass

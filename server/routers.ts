@@ -14,6 +14,7 @@ import {
   createChapter,
   updateChapter,
   deleteChapter,
+  reorderChapters,
   getAllPrompts,
   getCustomPromptsByUserId,
   createCustomPrompt,
@@ -55,6 +56,27 @@ import {
   getShareLinkChapterIds,
   revokeShareLink,
   getProjectForPublicShare,
+  getTimelineEntriesByProjectId,
+  getTimelineEntryById,
+  createTimelineEntry,
+  updateTimelineEntry,
+  deleteTimelineEntry,
+  getCollaboratorsByProjectId,
+  getCollaboratorById,
+  createCollaborator,
+  updateCollaborator,
+  deleteCollaborator,
+  getContributionRequestsByProjectId,
+  getContributionRequestById,
+  createContributionRequest,
+  updateContributionRequest,
+  deleteContributionRequest,
+  getStoryReactionsByProjectId,
+  getStoryReactionById,
+  createStoryReaction,
+  deleteStoryReaction,
+  getProjectActivityByProjectId,
+  recordProjectActivity,
 } from "./db";
 import { storagePut, storageGetSignedUrl } from "./storage";
 import { transcribeAudio } from "./_core/voiceTranscription";
@@ -240,11 +262,13 @@ Return the questions as a JSON object with this exact structure:
         recipientName: z.string().max(255).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
-        return createProject({
+        const project = await createProject({
           userId: ctx.user.id,
           title: input.title,
           recipientName: input.recipientName,
         });
+        if (project) await recordProjectActivity({ projectId: project.id, actorName: ctx.user.name, eventType: "project_created", description: "Created this legacy book project" });
+        return project;
       }),
 
     update: protectedProcedure
@@ -252,14 +276,30 @@ Return the questions as a JSON object with this exact structure:
         id: z.number(),
         title: z.string().min(1).max(255).optional(),
         recipientName: z.string().max(255).nullable().optional(),
-        status: z.enum(["draft", "recording", "completed"]).optional(),
+        status: z.enum(["draft", "recording", "printing", "completed"]).optional(),
+        coverTheme: z.enum(["heritage", "classic", "modern", "minimal", "story"]).optional(),
+        dedicationTitle: z.string().max(255).nullable().optional(),
+        dedicationText: z.string().max(3000).nullable().optional(),
+        printReviewAcknowledged: z.boolean().optional(),
+        privacyMode: z.enum(["private", "invite_only"]).optional(),
+        privateSharingEnabled: z.boolean().optional(),
+        backupReminderDays: z.number().int().min(7).max(365).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
-        return updateProject(input.id, ctx.user.id, {
+        const project = await updateProject(input.id, ctx.user.id, {
           title: input.title,
-          recipientName: input.recipientName ?? undefined,
+          recipientName: input.recipientName,
           status: input.status,
+          coverTheme: input.coverTheme,
+          dedicationTitle: input.dedicationTitle,
+          dedicationText: input.dedicationText,
+          printReviewAcknowledged: input.printReviewAcknowledged,
+          privacyMode: input.privacyMode,
+          privateSharingEnabled: input.privateSharingEnabled,
+          backupReminderDays: input.backupReminderDays,
         });
+        if (project) await recordProjectActivity({ projectId: input.id, actorName: ctx.user.name, eventType: "project_updated", description: "Updated project settings" });
+        return project;
       }),
 
     delete: protectedProcedure
@@ -269,6 +309,25 @@ Return the questions as a JSON object with this exact structure:
         if (!project) throw new Error("Project not found");
         await deleteProject(input.id, ctx.user.id);
         return { success: true } as const;
+      }),
+  }),
+
+  reliability: router({
+    activity: protectedProcedure
+      .input(z.object({ projectId: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        return getProjectActivityByProjectId(input.projectId);
+      }),
+    markBackup: protectedProcedure
+      .input(z.object({ projectId: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        const updated = await updateProject(input.projectId, ctx.user.id, { lastBackupAt: new Date() });
+        await recordProjectActivity({ projectId: input.projectId, actorName: ctx.user.name, eventType: "backup_confirmed", description: "Confirmed an offline backup was created" });
+        return updated;
       }),
   }),
 
@@ -297,6 +356,20 @@ Return the questions as a JSON object with this exact structure:
           promptText: input.promptText,
           slotNumber: input.slotNumber,
         });
+      }),
+
+    reorder: protectedProcedure
+      .input(z.object({ projectId: z.number(), chapterIds: z.array(z.number()).min(1) }))
+      .mutation(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        const current = await getChaptersByProjectId(input.projectId);
+        const currentIds = current.map(chapter => chapter.id).sort((a, b) => a - b);
+        const submittedIds = [...input.chapterIds].sort((a, b) => a - b);
+        if (currentIds.length !== submittedIds.length || currentIds.some((id, index) => id !== submittedIds[index])) {
+          throw new Error("Chapter order does not match this project");
+        }
+        return reorderChapters(input.projectId, input.chapterIds);
       }),
 
     updatePhoto: protectedProcedure
@@ -529,6 +602,217 @@ Return the result as a JSON object with this exact structure:
 
         return updated;
       }),
+
+    updateStoryMetadata: protectedProcedure
+      .input(z.object({
+        chapterId: z.number(),
+        photoCaption: z.string().max(1500).nullable().optional(),
+        storyLocation: z.string().max(255).nullable().optional(),
+        storyYear: z.number().int().min(1800).max(2100).nullable().optional(),
+        storyDateLabel: z.string().max(128).nullable().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const chapter = await getChapterById(input.chapterId);
+        if (!chapter) throw new Error("Chapter not found");
+        const project = await getProjectById(chapter.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        return updateChapter(chapter.id, {
+          photoCaption: input.photoCaption,
+          storyLocation: input.storyLocation,
+          storyYear: input.storyYear,
+          storyDateLabel: input.storyDateLabel,
+        });
+      }),
+
+    generateFollowUps: protectedProcedure
+      .input(z.object({ chapterId: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const chapter = await getChapterById(input.chapterId);
+        if (!chapter) throw new Error("Chapter not found");
+        const project = await getProjectById(chapter.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        if (!chapter.transcript?.trim()) throw new Error("Add a transcript before requesting follow-up prompts.");
+
+        const response = await invokeLLM({
+          model: "gpt-5-mini",
+          messages: [
+            {
+              role: "system",
+              content: "You are a warm oral-history interviewer. Create gentle, specific follow-up questions that invite new detail without repeating the existing story. Avoid sensitive assumptions and do not ask more than one question at a time.",
+            },
+            {
+              role: "user",
+              content: `Original question: ${chapter.promptText}\n\nTranscript: ${chapter.transcript}\n\nReturn four distinct, concise follow-up questions tailored to this story.`,
+            },
+          ],
+          response_format: {
+            type: "json_schema",
+            json_schema: {
+              name: "story_follow_ups",
+              strict: true,
+              schema: {
+                type: "object",
+                properties: { questions: { type: "array", items: { type: "string" }, minItems: 4, maxItems: 4 } },
+                required: ["questions"],
+                additionalProperties: false,
+              },
+            },
+          },
+        });
+        const content = response.choices[0]?.message?.content;
+        if (typeof content !== "string") throw new Error("AI generation failed. Please try again.");
+        const parsed = JSON.parse(content) as { questions?: string[] };
+        const questions = (parsed.questions ?? []).map(question => question.trim()).filter(Boolean).slice(0, 4);
+        if (questions.length !== 4) throw new Error("AI generation returned incomplete suggestions. Please try again.");
+        return { questions };
+      }),
+  }),
+
+  // ─── Family timeline ───
+  timeline: router({
+    list: protectedProcedure
+      .input(z.object({ projectId: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        return getTimelineEntriesByProjectId(input.projectId);
+      }),
+
+    create: protectedProcedure
+      .input(z.object({
+        projectId: z.number(),
+        chapterId: z.number().nullable().optional(),
+        title: z.string().min(1).max(255),
+        dateLabel: z.string().max(128).nullable().optional(),
+        year: z.number().int().min(1800).max(2100).nullable().optional(),
+        description: z.string().max(2000).nullable().optional(),
+        sourceType: z.enum(["chapter", "memory", "manual"]).default("manual"),
+        sortOrder: z.number().int().default(0),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const project = await getProjectById(input.projectId, ctx.user.id);
+        if (!project) throw new Error("Project not found");
+        if (input.chapterId) {
+          const chapter = await getChapterById(input.chapterId);
+          if (!chapter || chapter.projectId !== input.projectId) throw new Error("Chapter not found in this project");
+        }
+        return createTimelineEntry(input);
+      }),
+
+    update: protectedProcedure
+      .input(z.object({
+        id: z.number(),
+        title: z.string().min(1).max(255).optional(),
+        dateLabel: z.string().max(128).nullable().optional(),
+        year: z.number().int().min(1800).max(2100).nullable().optional(),
+        description: z.string().max(2000).nullable().optional(),
+        sortOrder: z.number().int().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const entry = await getTimelineEntryById(input.id);
+        if (!entry) throw new Error("Timeline entry not found");
+        const project = await getProjectById(entry.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        const { id, ...updates } = input;
+        return updateTimelineEntry(id, updates);
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const entry = await getTimelineEntryById(input.id);
+        if (!entry) throw new Error("Timeline entry not found");
+        const project = await getProjectById(entry.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
+        await deleteTimelineEntry(input.id);
+        return { success: true } as const;
+      }),
+  }),
+
+  // ─── Family collaboration ───
+  collaborators: router({
+    list: protectedProcedure.input(z.object({ projectId: z.number() })).query(async ({ ctx, input }) => {
+      const project = await getProjectById(input.projectId, ctx.user.id);
+      if (!project) throw new Error("Project not found");
+      return getCollaboratorsByProjectId(input.projectId);
+    }),
+    create: protectedProcedure.input(z.object({
+      projectId: z.number(), name: z.string().min(1).max(255), email: z.string().email().max(320).nullable().optional(), role: z.enum(["viewer", "contributor", "editor"]).default("contributor"),
+    })).mutation(async ({ ctx, input }) => {
+      const project = await getProjectById(input.projectId, ctx.user.id);
+      if (!project) throw new Error("Project not found");
+      return createCollaborator({ ...input, status: "invited" });
+    }),
+    update: protectedProcedure.input(z.object({ id: z.number(), name: z.string().min(1).max(255).optional(), email: z.string().email().max(320).nullable().optional(), role: z.enum(["viewer", "contributor", "editor"]).optional(), status: z.enum(["invited", "active"]).optional() })).mutation(async ({ ctx, input }) => {
+      const collaborator = await getCollaboratorById(input.id);
+      if (!collaborator) throw new Error("Collaborator not found");
+      const project = await getProjectById(collaborator.projectId, ctx.user.id);
+      if (!project) throw new Error("Not authorized");
+      const { id, ...updates } = input;
+      return updateCollaborator(id, updates);
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+      const collaborator = await getCollaboratorById(input.id);
+      if (!collaborator) throw new Error("Collaborator not found");
+      const project = await getProjectById(collaborator.projectId, ctx.user.id);
+      if (!project) throw new Error("Not authorized");
+      await deleteCollaborator(input.id);
+      return { success: true } as const;
+    }),
+  }),
+
+  contributionRequests: router({
+    list: protectedProcedure.input(z.object({ projectId: z.number() })).query(async ({ ctx, input }) => {
+      const project = await getProjectById(input.projectId, ctx.user.id);
+      if (!project) throw new Error("Project not found");
+      return getContributionRequestsByProjectId(input.projectId);
+    }),
+    create: protectedProcedure.input(z.object({ projectId: z.number(), collaboratorId: z.number().nullable().optional(), subject: z.string().min(1).max(255), instructions: z.string().max(3000).nullable().optional(), dueLabel: z.string().max(128).nullable().optional() })).mutation(async ({ ctx, input }) => {
+      const project = await getProjectById(input.projectId, ctx.user.id);
+      if (!project) throw new Error("Project not found");
+      if (input.collaboratorId) {
+        const collaborator = await getCollaboratorById(input.collaboratorId);
+        if (!collaborator || collaborator.projectId !== input.projectId) throw new Error("Collaborator not found in this project");
+      }
+      return createContributionRequest({ ...input, status: "open" });
+    }),
+    update: protectedProcedure.input(z.object({ id: z.number(), subject: z.string().min(1).max(255).optional(), instructions: z.string().max(3000).nullable().optional(), dueLabel: z.string().max(128).nullable().optional(), status: z.enum(["open", "complete", "archived"]).optional() })).mutation(async ({ ctx, input }) => {
+      const request = await getContributionRequestById(input.id);
+      if (!request) throw new Error("Contribution request not found");
+      const project = await getProjectById(request.projectId, ctx.user.id);
+      if (!project) throw new Error("Not authorized");
+      const { id, ...updates } = input;
+      return updateContributionRequest(id, updates);
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+      const request = await getContributionRequestById(input.id);
+      if (!request) throw new Error("Contribution request not found");
+      const project = await getProjectById(request.projectId, ctx.user.id);
+      if (!project) throw new Error("Not authorized");
+      await deleteContributionRequest(input.id);
+      return { success: true } as const;
+    }),
+  }),
+
+  reactions: router({
+    list: protectedProcedure.input(z.object({ projectId: z.number() })).query(async ({ ctx, input }) => {
+      const project = await getProjectById(input.projectId, ctx.user.id);
+      if (!project) throw new Error("Project not found");
+      return getStoryReactionsByProjectId(input.projectId);
+    }),
+    create: protectedProcedure.input(z.object({ projectId: z.number(), chapterId: z.number(), authorName: z.string().min(1).max(255).optional(), reaction: z.enum(["heart", "joy", "thanks", "story"]).default("heart"), message: z.string().max(1500).nullable().optional() })).mutation(async ({ ctx, input }) => {
+      const [project, chapter] = await Promise.all([getProjectById(input.projectId, ctx.user.id), getChapterById(input.chapterId)]);
+      if (!project || !chapter || chapter.projectId !== input.projectId) throw new Error("Invalid project or story");
+      return createStoryReaction({ projectId: input.projectId, chapterId: input.chapterId, authorName: input.authorName || ctx.user.name || "Family member", reaction: input.reaction, message: input.message });
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+      const reaction = await getStoryReactionById(input.id);
+      if (!reaction) throw new Error("Reaction not found");
+      const project = await getProjectById(reaction.projectId, ctx.user.id);
+      if (!project) throw new Error("Not authorized");
+      await deleteStoryReaction(input.id);
+      return { success: true } as const;
+    }),
   }),
 
   // ─── Book Pages (Layout Editor) ───
@@ -1099,6 +1383,9 @@ Return the result as a JSON object with this exact structure:
       .mutation(async ({ ctx, input }) => {
         const project = await getProjectById(input.projectId, ctx.user.id);
         if (!project) throw new Error("Project not found");
+        if (project.privacyMode !== "invite_only" || !project.privateSharingEnabled) {
+          throw new Error("Set this project to Invite Only and enable private sharing before creating a family link");
+        }
         const projectChapters = await getChaptersByProjectId(input.projectId);
         const validIds = new Set(projectChapters.map(chapter => chapter.id));
         if (input.chapterIds.some(id => !validIds.has(id))) {
@@ -1142,7 +1429,9 @@ Return the result as a JSON object with this exact structure:
           getProjectForPublicShare(link.projectId),
           getShareLinkChapterIds(link.id),
         ]);
-        if (!project) throw new Error("Shared project is unavailable");
+        if (!project || project.privacyMode !== "invite_only" || !project.privateSharingEnabled) {
+          throw new Error("This private family link is no longer available");
+        }
 
         const allChapters = await getChaptersByProjectId(link.projectId);
         const selectedChapters = allChapters.filter(chapter => chapterIds.includes(chapter.id));

@@ -28,6 +28,14 @@ export const projects = mysqlTable("projects", {
   title: varchar("title", { length: 255 }).notNull(),
   recipientName: varchar("recipientName", { length: 255 }),
   status: mysqlEnum("status", ["draft", "recording", "printing", "completed"]).default("draft").notNull(),
+  coverTheme: varchar("coverTheme", { length: 32 }).default("heritage").notNull(),
+  dedicationTitle: varchar("dedicationTitle", { length: 255 }),
+  dedicationText: text("dedicationText"),
+  printReviewAcknowledged: boolean("printReviewAcknowledged").default(false).notNull(),
+  privacyMode: mysqlEnum("privacyMode", ["private", "invite_only"]).default("private").notNull(),
+  privateSharingEnabled: boolean("privateSharingEnabled").default(true).notNull(),
+  backupReminderDays: int("backupReminderDays").default(30).notNull(),
+  lastBackupAt: timestamp("lastBackupAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -65,6 +73,11 @@ export const chapters = mysqlTable("chapters", {
   // AI-generated chapter title and summary from transcript
   chapterTitle: varchar("chapterTitle", { length: 255 }),
   chapterSummary: text("chapterSummary"),
+  // Optional family-curated context for richer photo and story presentation
+  photoCaption: text("photoCaption"),
+  storyLocation: varchar("storyLocation", { length: 255 }),
+  storyYear: int("storyYear"),
+  storyDateLabel: varchar("storyDateLabel", { length: 128 }),
   // Chapter status
   status: mysqlEnum("status", ["empty", "photo_only", "audio_only", "complete"]).default("empty").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
@@ -73,6 +86,96 @@ export const chapters = mysqlTable("chapters", {
 
 export type Chapter = typeof chapters.$inferSelect;
 export type InsertChapter = typeof chapters.$inferInsert;
+
+/**
+ * Chronological milestones curated from chapters, written memories, or manual
+ * entries. They give families a simple timeline foundation for the final book.
+ */
+export const timelineEntries = mysqlTable("timelineEntries", {
+  id: int("id").autoincrement().primaryKey(),
+  projectId: int("projectId").notNull(),
+  chapterId: int("chapterId"),
+  title: varchar("title", { length: 255 }).notNull(),
+  dateLabel: varchar("dateLabel", { length: 128 }),
+  year: int("year"),
+  description: text("description"),
+  sourceType: mysqlEnum("sourceType", ["chapter", "memory", "manual"]).default("manual").notNull(),
+  sortOrder: int("sortOrder").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type TimelineEntry = typeof timelineEntries.$inferSelect;
+export type InsertTimelineEntry = typeof timelineEntries.$inferInsert;
+
+/**
+ * Named family collaborators invited to help preserve a project. The app stores
+ * their intended role and contact information even before account linking.
+ */
+export const projectCollaborators = mysqlTable("projectCollaborators", {
+  id: int("id").autoincrement().primaryKey(),
+  projectId: int("projectId").notNull(),
+  name: varchar("name", { length: 255 }).notNull(),
+  email: varchar("email", { length: 320 }),
+  role: mysqlEnum("role", ["viewer", "contributor", "editor"]).default("contributor").notNull(),
+  status: mysqlEnum("status", ["invited", "active"]).default("invited").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type ProjectCollaborator = typeof projectCollaborators.$inferSelect;
+export type InsertProjectCollaborator = typeof projectCollaborators.$inferInsert;
+
+/**
+ * Private requests used by the owner to organize which memories, photos, or
+ * recordings a family contributor should add next.
+ */
+export const contributionRequests = mysqlTable("contributionRequests", {
+  id: int("id").autoincrement().primaryKey(),
+  projectId: int("projectId").notNull(),
+  collaboratorId: int("collaboratorId"),
+  subject: varchar("subject", { length: 255 }).notNull(),
+  instructions: text("instructions"),
+  dueLabel: varchar("dueLabel", { length: 128 }),
+  status: mysqlEnum("status", ["open", "complete", "archived"]).default("open").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type ContributionRequest = typeof contributionRequests.$inferSelect;
+export type InsertContributionRequest = typeof contributionRequests.$inferInsert;
+
+/**
+ * Private family notes and reactions attached to a story; they never appear on
+ * public share pages or exports unless the owner later chooses to include them.
+ */
+export const storyReactions = mysqlTable("storyReactions", {
+  id: int("id").autoincrement().primaryKey(),
+  projectId: int("projectId").notNull(),
+  chapterId: int("chapterId").notNull(),
+  authorName: varchar("authorName", { length: 255 }).notNull(),
+  reaction: varchar("reaction", { length: 32 }).default("heart").notNull(),
+  message: text("message"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type StoryReaction = typeof storyReactions.$inferSelect;
+export type InsertStoryReaction = typeof storyReactions.$inferInsert;
+
+/**
+ * A private, append-only project history used to show meaningful milestones,
+ * such as backups, recording progress, sharing changes, and collaboration work.
+ */
+export const projectActivity = mysqlTable("projectActivity", {
+  id: int("id").autoincrement().primaryKey(),
+  projectId: int("projectId").notNull(),
+  actorName: varchar("actorName", { length: 255 }),
+  eventType: varchar("eventType", { length: 64 }).notNull(),
+  description: varchar("description", { length: 512 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type ProjectActivity = typeof projectActivity.$inferSelect;
+export type InsertProjectActivity = typeof projectActivity.$inferInsert;
 
 /**
  * Family members represented in a legacy book. These become reusable tags for

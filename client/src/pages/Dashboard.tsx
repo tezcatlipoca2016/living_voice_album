@@ -7,6 +7,11 @@ import { AIPromptGenerator } from "@/components/AIPromptGenerator";
 import { BookLayoutEditor } from "@/components/BookLayoutEditor";
 import { PhotoMindMap } from "@/components/PhotoMindMap";
 import { MemoryLane } from "@/components/MemoryLane";
+import { FamilyTimeline } from "@/components/FamilyTimeline";
+import { BookProductionStudio } from "@/components/BookProductionStudio";
+import { CollaborationHub } from "@/components/CollaborationHub";
+import { ProjectTrustCenter } from "@/components/ProjectTrustCenter";
+import { FirstBookGuide } from "@/components/FirstBookGuide";
 import { ExportCenter } from "@/components/ExportCenter";
 import { ShareCenter } from "@/components/ShareCenter";
 import { TagManager } from "@/components/TagManager";
@@ -36,6 +41,10 @@ import {
   Layout,
   Brain,
   Cloud,
+  CalendarDays,
+  FileHeart,
+  UsersRound,
+  ShieldCheck,
   Download,
   Share2,
   Tags,
@@ -43,7 +52,7 @@ import {
 import { toast } from "sonner";
 import { startLogin } from "@/const";
 
-type View = "overview" | "record" | "tracker" | "prompts" | "ai" | "layout" | "mindmap" | "memory" | "export" | "sharing" | "people";
+type View = "overview" | "record" | "tracker" | "prompts" | "ai" | "layout" | "mindmap" | "memory" | "timeline" | "production" | "collaborate" | "reliability" | "export" | "sharing" | "people";
 
 export default function Dashboard() {
   const { user, loading } = useAuth();
@@ -236,6 +245,8 @@ export default function Dashboard() {
             </Dialog>
           </div>
 
+          {projects.length === 0 && <FirstBookGuide onCreateBook={() => setShowNewProject(true)} />}
+
           {/* Projects grid */}
           {projects.length === 0 ? (
             <Card className="p-12 text-center border-dashed">
@@ -248,14 +259,7 @@ export default function Dashboard() {
                 and uploading photos. Each book becomes a beautiful printed
                 heirloom with QR codes linking to voice recordings.
               </p>
-              <Button
-                size="lg"
-                onClick={() => setShowNewProject(true)}
-                className="text-base rounded-xl"
-              >
-                <Plus className="w-5 h-5 mr-2" />
-                Create Your First Legacy Book
-              </Button>
+              <Button size="lg" onClick={() => setShowNewProject(true)} className="text-base rounded-xl"><Plus className="w-5 h-5 mr-2" />Create Your First Legacy Book</Button>
             </Card>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -413,6 +417,22 @@ export default function Dashboard() {
               <Button variant="outline" size="sm" onClick={() => setView("people")}>
                 <Tags className="w-4 h-4 mr-2" />
                 People Tags
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setView("timeline")}>
+                <CalendarDays className="w-4 h-4 mr-2" />
+                Timeline
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setView("production")}>
+                <FileHeart className="w-4 h-4 mr-2" />
+                Produce Book
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setView("collaborate")}>
+                <UsersRound className="w-4 h-4 mr-2" />
+                Collaborate
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setView("reliability")}>
+                <ShieldCheck className="w-4 h-4 mr-2" />
+                Trust Center
               </Button>
               <Button variant="outline" size="sm" onClick={() => setView("sharing")}>
                 <Share2 className="w-4 h-4 mr-2" />
@@ -649,6 +669,54 @@ export default function Dashboard() {
           </div>
 
           <MemoryLane projectId={selectedProjectId} />
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ─── Project Trust Center View ───
+  if (view === "reliability" && selectedProjectId && selectedProject) {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          <div className="flex items-center justify-between gap-4 flex-wrap"><Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button><Button variant="outline" size="sm" onClick={() => setView("export")}><Download className="w-4 h-4 mr-2" />Export & Backup</Button></div>
+          <ProjectTrustCenter project={selectedProject} onUpdated={() => projectsQuery.refetch()} />
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ─── Family Collaboration View ───
+  if (view === "collaborate" && selectedProjectId) {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          <div className="flex items-center justify-between gap-4 flex-wrap"><Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button><Button variant="outline" size="sm" onClick={() => setView("sharing")}><Share2 className="w-4 h-4 mr-2" />Private Sharing</Button></div>
+          <CollaborationHub projectId={selectedProjectId} chapters={chapters} />
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ─── Book Production View ───
+  if (view === "production" && selectedProjectId && selectedProject) {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          <div className="flex items-center justify-between gap-4 flex-wrap"><Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button><Button variant="outline" size="sm" onClick={() => setView("export")}><Download className="w-4 h-4 mr-2" />Export & Backup</Button></div>
+          <BookProductionStudio project={selectedProject} chapters={chapters} onProjectUpdated={() => projectsQuery.refetch()} onChaptersUpdated={refreshChapters} />
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ─── Timeline View ───
+  if (view === "timeline" && selectedProjectId) {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          <div className="flex items-center justify-between gap-4 flex-wrap"><Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button><Button variant="outline" size="sm" onClick={() => setView("layout")}><Layout className="w-4 h-4 mr-2" />Book Layout</Button></div>
+          <FamilyTimeline projectId={selectedProjectId} chapters={chapters} />
         </div>
       </DashboardLayout>
     );
