@@ -9,6 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { BookDown, Download, FileArchive, FileText, Loader2, Music2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { filenamePart, getExportEligibility } from "@/lib/exportUtils";
+import { trpc } from "@/lib/trpc";
+import { paginateTimelineEntries, type TimelineExportEntry } from "@/lib/timelineExportUtils";
 
 type ExportChapter = {
   id: number;
@@ -25,9 +27,10 @@ type ExportChapter = {
 };
 
 interface ExportCenterProps {
-  project: { title: string; recipientName: string | null };
+  project: { id: number; title: string; recipientName: string | null };
   chapters: ExportChapter[];
 }
+
 
 const LETTER: [number, number] = [612, 792];
 const MARGIN = 48;
@@ -75,6 +78,26 @@ function drawLines(page: PDFPage, lines: string[], font: PDFFont, x: number, y: 
     if (line) page.drawText(line, { x, y: y - index * leading, size, font, color });
   });
   return y - visible.length * leading;
+}
+
+function addTimelineSpreads(pdf: PDFDocument, entries: TimelineExportEntry[], serif: PDFFont, serifBold: PDFFont, sans: PDFFont, projectTitle: string) {
+  for (const [pageIndex, pageEntries] of Array.from(paginateTimelineEntries(entries).entries())) {
+    const page = pdf.addPage(LETTER);
+    page.drawRectangle({ x: 0, y: 0, width: LETTER[0], height: LETTER[1], color: rgb(0.985, 0.972, 0.94) });
+    page.drawText("FAMILY TIMELINE", { x: MARGIN, y: 746, size: 8, font: sans, color: rgb(0.54, 0.24, 0.18) });
+    page.drawText("The moments that shaped us", { x: MARGIN, y: 695, size: 29, font: serifBold, color: rgb(0.19, 0.1, 0.08) });
+    page.drawText(projectTitle, { x: MARGIN, y: 670, size: 10, font: serif, color: rgb(0.4, 0.25, 0.16) });
+    page.drawLine({ start: { x: 112, y: 120 }, end: { x: 112, y: 630 }, thickness: 1, color: rgb(0.72, 0.55, 0.36) });
+    pageEntries.forEach((entry, index) => {
+      const y = 612 - index * 72;
+      const date = entry.dateLabel || (entry.year ? String(entry.year) : "A family moment");
+      page.drawCircle({ x: 112, y: y + 4, size: 5, color: rgb(0.49, 0.14, 0.12), borderColor: rgb(0.94, 0.86, 0.7), borderWidth: 2 });
+      page.drawText(date.toUpperCase(), { x: 140, y: y + 11, size: 8, font: sans, color: rgb(0.54, 0.24, 0.18) });
+      page.drawText(entry.title, { x: 140, y: y - 8, size: 16, font: serifBold, color: rgb(0.2, 0.12, 0.09) });
+      if (entry.description) drawLines(page, wrapText(entry.description, serif, 9.5, 390), serif, 140, y - 26, 9.5, rgb(0.3, 0.22, 0.17), 2);
+    });
+    page.drawText(`Living Voice Album  •  Family Timeline ${pageIndex + 1}`, { x: MARGIN, y: 35, size: 8, font: sans, color: rgb(0.47, 0.31, 0.2) });
+  }
 }
 
 async function fetchEmbeddedImage(pdf: PDFDocument, url: string) {
@@ -139,6 +162,8 @@ async function transcodeToMp3(blob: Blob) {
 export function ExportCenter({ project, chapters }: ExportCenterProps) {
   const [activeExport, setActiveExport] = useState<"pdf" | "audio" | null>(null);
   const { completedChapters, audioChapters } = getExportEligibility(chapters);
+  const timelineQuery = trpc.timeline.list.useQuery({ projectId: project.id });
+  const timelineEntries = timelineQuery.data ?? [];
 
   const generateBookPdf = async () => {
     if (!completedChapters.length) {
@@ -166,6 +191,8 @@ export function ExportCenter({ project, chapters }: ExportCenterProps) {
       const dedication = project.recipientName ? `The stories of ${project.recipientName}` : "A collection of family stories";
       cover.drawText(dedication, { x: MARGIN, y: 185, size: 18, font: serif, color: rgb(0.92, 0.83, 0.66) });
       cover.drawText("Each page carries a memory. Each code carries a voice.", { x: MARGIN, y: 152, size: 11, font: sans, color: rgb(0.88, 0.8, 0.72) });
+
+      if (timelineEntries.length) addTimelineSpreads(pdf, timelineEntries, serif, serifBold, sans, project.title);
 
       for (const [index, chapter] of Array.from(completedChapters.entries())) {
         const page = pdf.addPage(LETTER);
@@ -291,9 +318,9 @@ export function ExportCenter({ project, chapters }: ExportCenterProps) {
           <Badge variant="outline" className="w-fit mb-3">Print-ready PDF</Badge>
           <h3 className="font-display text-xl font-semibold">Download Legacy Book</h3>
           <p className="text-sm text-muted-foreground mt-2 flex-1">
-            Export a polished Letter-size PDF with chapter titles, summaries, photos, transcripts, and scannable listening QR codes.
+            Export a polished Letter-size PDF with a chronological Family Timeline, chapter titles, summaries, photos, transcripts, and scannable listening QR codes.
           </p>
-          <p className="text-xs text-muted-foreground mt-4 mb-4">{completedChapters.length} story chapter{completedChapters.length === 1 ? "" : "s"} ready</p>
+          <p className="text-xs text-muted-foreground mt-4 mb-4">{completedChapters.length} story chapter{completedChapters.length === 1 ? "" : "s"} and {timelineEntries.length} timeline moment{timelineEntries.length === 1 ? "" : "s"} ready</p>
           <Button size="lg" onClick={generateBookPdf} disabled={activeExport !== null}>
             {activeExport === "pdf" ? <Loader2 className="w-5 h-5 mr-2 animate-spin" /> : <Download className="w-5 h-5 mr-2" />}
             Download PDF Book

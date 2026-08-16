@@ -736,6 +736,71 @@ Return the result as a JSON object with this exact structure:
       if (!project) throw new Error("Project not found");
       return getCollaboratorsByProjectId(input.projectId);
     }),
+    suggestFromStories: protectedProcedure.input(z.object({ projectId: z.number() })).mutation(async ({ ctx, input }) => {
+      const project = await getProjectById(input.projectId, ctx.user.id);
+      if (!project) throw new Error("Project not found");
+      const [chapters, currentCollaborators] = await Promise.all([
+        getChaptersByProjectId(input.projectId),
+        getCollaboratorsByProjectId(input.projectId),
+      ]);
+      const storyCorpus = chapters
+        .filter(chapter => chapter.transcript?.trim())
+        .map(chapter => `Story: ${chapter.chapterTitle || chapter.promptText}\nTranscript: ${chapter.transcript?.slice(0, 2500)}`)
+        .join("\n\n")
+        .slice(0, 16000);
+      if (!storyCorpus) throw new Error("Add at least one transcript before asking for family invite suggestions.");
+
+      const response = await invokeLLM({
+        model: "gpt-5-mini",
+        messages: [
+          {
+            role: "system",
+            content: "You are a careful family-history assistant. Identify only people explicitly named in the supplied oral-history transcripts who may be helpful to invite to contribute a memory, photo, or context. Do not invent names, relationships, contact details, or sensitive facts. Exclude generic roles with no name, the current story teller if they are unclear, and existing collaborators. Keep explanations brief and cite the transcript context in plain language.",
+          },
+          {
+            role: "user",
+            content: `Existing collaborators: ${currentCollaborators.map(person => person.name).join(", ") || "None"}\n\nStories:\n${storyCorpus}\n\nSuggest up to 6 people to invite. Return only named people that are explicitly mentioned.`,
+          },
+        ],
+        response_format: {
+          type: "json_schema",
+          json_schema: {
+            name: "family_invite_suggestions",
+            strict: true,
+            schema: {
+              type: "object",
+              properties: {
+                suggestions: {
+                  type: "array",
+                  maxItems: 6,
+                  items: {
+                    type: "object",
+                    properties: {
+                      name: { type: "string" },
+                      relationshipHint: { type: "string" },
+                      reason: { type: "string" },
+                      suggestedRole: { type: "string", enum: ["viewer", "contributor", "editor"] },
+                    },
+                    required: ["name", "relationshipHint", "reason", "suggestedRole"],
+                    additionalProperties: false,
+                  },
+                },
+              },
+              required: ["suggestions"],
+              additionalProperties: false,
+            },
+          },
+        },
+      });
+      const content = response.choices[0]?.message?.content;
+      if (typeof content !== "string") throw new Error("AI suggestions were unavailable. Please try again.");
+      const parsed = JSON.parse(content) as { suggestions?: Array<{ name: string; relationshipHint: string; reason: string; suggestedRole: "viewer" | "contributor" | "editor" }> };
+      const existingNames = new Set(currentCollaborators.map(person => person.name.trim().toLowerCase()));
+      const suggestions = (parsed.suggestions ?? [])
+        .filter(suggestion => suggestion.name?.trim() && !existingNames.has(suggestion.name.trim().toLowerCase()))
+        .slice(0, 6);
+      return { suggestions };
+    }),
     create: protectedProcedure.input(z.object({
       projectId: z.number(), name: z.string().min(1).max(255), email: z.string().email().max(320).nullable().optional(), role: z.enum(["viewer", "contributor", "editor"]).default("contributor"),
     })).mutation(async ({ ctx, input }) => {

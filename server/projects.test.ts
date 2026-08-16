@@ -63,6 +63,8 @@ vi.mock("./db", () => ({
       durationSeconds: null,
       qrCodeUrl: null,
       qrCodeKey: null,
+      transcript: "I remember playing in the garden with Aunt Marie, Uncle Joe, and my grandmother. Uncle Joe always brought tomato seeds.",
+      transcriptLanguage: "en",
       status: "empty",
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -407,6 +409,9 @@ vi.mock("./_core/llm", () => ({
     }
     if (userMsg.includes("Return four distinct, concise follow-up questions")) {
       return { choices: [{ message: { content: JSON.stringify({ questions: ["What did the garden smell like in summer?", "Who else shared those afternoons?", "What did your grandmother say while teaching you?", "Do you still grow tomatoes today?"] }) } }] };
+    }
+    if (userMsg.includes("Suggest up to 6 people to invite")) {
+      return { choices: [{ message: { content: JSON.stringify({ suggestions: [{ name: "Uncle Joe", relationshipHint: "Named as a family member", reason: "He is explicitly mentioned in the garden story.", suggestedRole: "contributor" }] }) } }] };
     }
     return {
       choices: [
@@ -951,5 +956,15 @@ describe("reliability.activity", () => {
     const caller = appRouter.createCaller(ctx);
     const result = await caller.reliability.activity({ projectId: 1 });
     expect(result[0].eventType).toBe("project_created");
+  });
+});
+
+describe("collaborators.suggestFromStories", () => {
+  it("returns named, transcript-grounded people who may be invited to contribute", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.collaborators.suggestFromStories({ projectId: 1 });
+    expect(result.suggestions).toHaveLength(1);
+    expect(result.suggestions[0]).toMatchObject({ name: "Uncle Joe", suggestedRole: "contributor" });
   });
 });

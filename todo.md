@@ -111,3 +111,11 @@
 - [x] Add family contributor roles, contribution requests, and private story reactions
 - [x] Add project activity history, backup reminders, and configurable project privacy settings
 - [x] Expand automated tests for the new procedures and complete a final verification pass
+
+## Phase 13: Timeline Export, AI Invite Suggestions, and Flipbook Preview
+
+- [x] Review export, collaboration, production, and AI integration points for the new experience
+- [x] Add a chronological Family Timeline spread to the high-quality PDF legacy book export
+- [x] Add AI invite suggestions that identify family members mentioned in transcript content
+- [x] Build an interactive flipbook preview in the final print review workflow
+- [x] Add automated tests and complete a final verification pass for all three features

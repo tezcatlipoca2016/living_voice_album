@@ -9,6 +9,7 @@ import { PhotoMindMap } from "@/components/PhotoMindMap";
 import { MemoryLane } from "@/components/MemoryLane";
 import { FamilyTimeline } from "@/components/FamilyTimeline";
 import { BookProductionStudio } from "@/components/BookProductionStudio";
+import { BookFlipbookPreview } from "@/components/BookFlipbookPreview";
 import { CollaborationHub } from "@/components/CollaborationHub";
 import { ProjectTrustCenter } from "@/components/ProjectTrustCenter";
 import { FirstBookGuide } from "@/components/FirstBookGuide";
@@ -705,6 +706,7 @@ export default function Dashboard() {
         <div className="flex flex-col gap-6 p-4 md:p-8">
           <div className="flex items-center justify-between gap-4 flex-wrap"><Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button><Button variant="outline" size="sm" onClick={() => setView("export")}><Download className="w-4 h-4 mr-2" />Export & Backup</Button></div>
           <BookProductionStudio project={selectedProject} chapters={chapters} onProjectUpdated={() => projectsQuery.refetch()} onChaptersUpdated={refreshChapters} />
+          <BookFlipbookPreview project={selectedProject} chapters={chapters} />
         </div>
       </DashboardLayout>
     );
@@ -731,7 +733,7 @@ export default function Dashboard() {
             <Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button>
             <Button variant="outline" size="sm" onClick={() => setView("sharing")}><Share2 className="w-4 h-4 mr-2" />Private Sharing</Button>
           </div>
-          <ExportCenter project={{ title: selectedProject.title, recipientName: selectedProject.recipientName || null }} chapters={chapters} />
+          <ExportCenter project={{ id: selectedProject.id, title: selectedProject.title, recipientName: selectedProject.recipientName || null }} chapters={chapters} />
         </div>
       </DashboardLayout>
     );
