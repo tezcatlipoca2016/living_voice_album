@@ -352,9 +352,15 @@ vi.mock("./db", () => ({
   getProjectActivityByProjectId: vi.fn().mockResolvedValue([{ id: 1, projectId: 1, actorName: "Test User", eventType: "project_created", description: "Created this legacy book project", createdAt: new Date() }]),
   recordProjectActivity: vi.fn().mockResolvedValue({ id: 2, projectId: 1, actorName: "Test User", eventType: "project_updated", description: "Updated project settings", createdAt: new Date() }),
   getUserByEmail: vi.fn(),
-  createTrialUser: vi.fn().mockResolvedValue({ id: 2, openId: "trial_test-user", name: "Test family", email: "family@example.com", loginMethod: "password_trial", role: "user", passwordHash: "salt:hash", trialStartedAt: new Date(), trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), accountStatus: "trial", createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() }),
+  createTrialUser: vi.fn().mockResolvedValue({ id: 2, openId: "trial_test-user", name: "Test family", email: "family@example.com", loginMethod: "password_trial", role: "user", passwordHash: "salt:hash", trialStartedAt: new Date(), trialEndsAt: null, accountStatus: "trial", entryAllowance: 10, createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() }),
   updateUserAccountStatus: vi.fn().mockResolvedValue(undefined),
   updateUserLastSignedIn: vi.fn().mockResolvedValue(undefined),
+  getUserById: vi.fn().mockResolvedValue({ id: 2, openId: "trial_test-user", name: "Test family", email: "family@example.com", loginMethod: "password_trial", role: "user", accountStatus: "trial", entryAllowance: 10 }),
+  getEntryUsageByUserId: vi.fn().mockResolvedValue(0),
+  getPasswordTrialAccounts: vi.fn().mockResolvedValue([{ id: 2, name: "Test family", email: "family@example.com", accountStatus: "trial", entryAllowance: 10, createdAt: new Date(), lastSignedIn: new Date() }]),
+  activateUserEntryPlan: vi.fn().mockResolvedValue({ id: 2, accountStatus: "active", entryAllowance: 50 }),
+  getPendingUpgradeRequestByUserId: vi.fn().mockResolvedValue(undefined),
+  createUpgradeRequest: vi.fn().mockResolvedValue({ id: 1, userId: 1, planCode: "legacy_50", amountCents: 5000, status: "requested", createdAt: new Date(), updatedAt: new Date() }),
 }));
 
 // Mock storage
@@ -437,14 +443,19 @@ vi.mock("./_core/llm", () => ({
   }),
 }));
 
-function createAuthContext(): { ctx: TrpcContext } {
+function createAuthContext(role: "user" | "admin" = "user"): { ctx: TrpcContext } {
   const user = {
     id: 1,
     openId: "test-user",
     email: "test@example.com",
     name: "Test User",
     loginMethod: "manus",
-    role: "user" as const,
+    role,
+    passwordHash: null,
+    trialStartedAt: new Date(),
+    trialEndsAt: null,
+    accountStatus: "trial" as const,
+    entryAllowance: 10,
     createdAt: new Date(),
     updatedAt: new Date(),
     lastSignedIn: new Date(),
@@ -977,7 +988,7 @@ describe("collaborators.suggestFromStories", () => {
 });
 
 describe("auth.register", () => {
-  it("creates a seven-day trial account and writes a short-lived session cookie", async () => {
+  it("creates a ten-entry trial account and writes a session cookie", async () => {
     const database = await import("./db");
     vi.mocked(database.getUserByEmail).mockResolvedValueOnce(undefined);
     const { ctx } = createAuthContext();
@@ -985,7 +996,7 @@ describe("auth.register", () => {
     const result = await caller.auth.register({ email: "family@example.com", password: "family-story-2026" });
     expect(result.success).toBe(true);
     expect(result.user?.accountStatus).toBe("trial");
-    expect(result.trialEndsAt).toBeGreaterThan(Date.now() + 6 * 24 * 60 * 60 * 1000);
+    expect(result.entryAllowance).toBe(10);
     expect((ctx.res.cookie as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalled();
   });
 });
@@ -993,19 +1004,49 @@ describe("auth.register", () => {
 describe("auth.passwordLogin", () => {
   it("allows a current trial account to sign in with its password", async () => {
     const database = await import("./db");
-    vi.mocked(database.getUserByEmail).mockResolvedValueOnce({ id: 3, openId: "trial_active", name: "Trial Family", email: "trial@example.com", loginMethod: "password_trial", role: "user", passwordHash: "salt:hash", trialStartedAt: new Date(), trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000), accountStatus: "trial", createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() });
+    vi.mocked(database.getUserByEmail).mockResolvedValueOnce({ id: 3, openId: "trial_active", name: "Trial Family", email: "trial@example.com", loginMethod: "password_trial", role: "user", passwordHash: "salt:hash", trialStartedAt: new Date(), trialEndsAt: null, accountStatus: "trial", entryAllowance: 10, createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() });
     const { ctx } = createAuthContext();
     const caller = appRouter.createCaller(ctx);
     const result = await caller.auth.passwordLogin({ email: "trial@example.com", password: "family-story-2026" });
     expect(result.success).toBe(true);
-    expect(result.trialEndsAt).toBeGreaterThan(Date.now());
+    expect(result.entryAllowance).toBe(10);
   });
 
-  it("rejects an expired trial before issuing a new session", async () => {
+  it("rejects an explicitly deactivated account before issuing a new session", async () => {
     const database = await import("./db");
-    vi.mocked(database.getUserByEmail).mockResolvedValueOnce({ id: 4, openId: "trial_expired", name: "Expired Family", email: "expired@example.com", loginMethod: "password_trial", role: "user", passwordHash: "salt:hash", trialStartedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000), trialEndsAt: new Date(Date.now() - 60_000), accountStatus: "trial", createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() });
+    vi.mocked(database.getUserByEmail).mockResolvedValueOnce({ id: 4, openId: "trial_expired", name: "Expired Family", email: "expired@example.com", loginMethod: "password_trial", role: "user", passwordHash: "salt:hash", trialStartedAt: new Date(), trialEndsAt: null, accountStatus: "expired", entryAllowance: 10, createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() });
     const { ctx } = createAuthContext();
     const caller = appRouter.createCaller(ctx);
-    await expect(caller.auth.passwordLogin({ email: "expired@example.com", password: "family-story-2026" })).rejects.toThrow("7-day free trial has ended");
+    await expect(caller.auth.passwordLogin({ email: "expired@example.com", password: "family-story-2026" })).rejects.toThrow("no longer active");
+  });
+});
+
+describe("entry-based upgrade access", () => {
+  it("blocks a new written memory when all ten free entries have been used", async () => {
+    const database = await import("./db");
+    vi.mocked(database.getEntryUsageByUserId).mockResolvedValueOnce(10);
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    await expect(caller.memories.create({ projectId: 1, text: "One more family memory" })).rejects.toThrow("used all 10 included story entries");
+  });
+
+  it("creates a $50 activation request after the free entry allowance is exhausted", async () => {
+    const database = await import("./db");
+    vi.mocked(database.getEntryUsageByUserId).mockResolvedValueOnce(10);
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.upgrade.requestActivation();
+    expect(result).toMatchObject({ planCode: "legacy_50", amountCents: 5000, status: "requested" });
+  });
+});
+
+describe("admin.accounts", () => {
+  it("shows entry usage and can activate the 50-entry legacy-book plan", async () => {
+    const { ctx } = createAuthContext("admin");
+    const caller = appRouter.createCaller(ctx);
+    const accounts = await caller.admin.accounts();
+    expect(accounts[0]).toMatchObject({ email: "family@example.com", entryAllowance: 10, entriesUsed: 0, entriesRemaining: 10 });
+    const activated = await caller.admin.activateEntryPlan({ userId: 2, entryAllowance: 50 });
+    expect(activated).toMatchObject({ accountStatus: "active", entryAllowance: 50 });
   });
 });

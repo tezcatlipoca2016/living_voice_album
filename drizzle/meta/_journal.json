@@ -85,6 +85,20 @@
       "when": 1786942280015,
       "tag": "0011_sturdy_quasimodo",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "5",
+      "when": 1786943296833,
+      "tag": "0012_dark_ultragirl",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "5",
+      "when": 1786943777754,
+      "tag": "0013_futuristic_barracuda",
+      "breakpoints": true
     }
   ]
 }

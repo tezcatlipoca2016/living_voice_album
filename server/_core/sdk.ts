@@ -312,14 +312,7 @@ class SDKServer {
     }
 
     if (user.accountStatus === "expired") {
-      throw ForbiddenError("Your 7-day free trial has ended. Payment activation will be available soon.");
-    }
-    if (user.accountStatus === "trial") {
-      const expiresAt = user.trialEndsAt?.getTime() ?? 0;
-      if (!expiresAt || expiresAt <= Date.now()) {
-        await db.updateUserAccountStatus(user.id, "expired");
-        throw ForbiddenError("Your 7-day free trial has ended. Payment activation will be available soon.");
-      }
+      throw ForbiddenError("This account is no longer active. Please contact support.");
     }
 
     await db.upsertUser({

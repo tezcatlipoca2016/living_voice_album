@@ -127,3 +127,13 @@
 - [x] Add secure email/password registration and login with a seven-day trial access policy
 - [x] Add signup and sign-in UI plus a clear trial-time-remaining notice in the dashboard
 - [x] Add tests for password authentication, expired trials, and access control; verify the flow end-to-end
+
+## Phase 15: Entry-Based Trial, Account Administration, and Upgrade Framework
+
+- [x] Audit the existing account, project, chapter, admin, and pricing flows for entry-based conversion
+- [x] Replace the seven-day trial with a ten-entry free allowance and persist usage limits/status
+- [x] Enforce the ten-entry allowance when users create new recording chapters or memory entries
+- [x] Add an admin account dashboard with account status, entry usage, allowance remaining, and activation controls
+- [x] Add an upgrade screen for exhausted allowances, including a $50 50-entry legacy-book activation option
+- [x] Reframe public pricing around entry allowances and upgrade paths
+- [x] Add tests for entry limits, account activation, administrative account listing, and upgrade access

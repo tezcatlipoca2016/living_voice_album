@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
   chapters, InsertChapter, InsertProject, prompts, projects, users, InsertUser,
@@ -9,6 +9,7 @@ import {
   projectCollaborators, InsertProjectCollaborator, contributionRequests, InsertContributionRequest,
   storyReactions, InsertStoryReaction,
   projectActivity, InsertProjectActivity,
+  upgradeRequests, InsertUpgradeRequest,
 } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
@@ -112,7 +113,6 @@ export async function createTrialUser(input: {
   email: string;
   passwordHash: string;
   trialStartedAt: Date;
-  trialEndsAt: Date;
 }) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -123,14 +123,15 @@ export async function createTrialUser(input: {
     loginMethod: "password_trial",
     passwordHash: input.passwordHash,
     trialStartedAt: input.trialStartedAt,
-    trialEndsAt: input.trialEndsAt,
+    trialEndsAt: null,
     accountStatus: "trial",
+    entryAllowance: 10,
     lastSignedIn: input.trialStartedAt,
   });
   return getUserByOpenId(input.openId);
 }
 
-export async function updateUserAccountStatus(userId: number, accountStatus: "trial" | "active" | "expired") {
+export async function updateUserAccountStatus(userId: number, accountStatus: "trial" | "active" | "upgrade_required" | "expired") {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   await db.update(users).set({ accountStatus }).where(eq(users.id, userId));
@@ -140,6 +141,52 @@ export async function updateUserLastSignedIn(userId: number, lastSignedIn = new 
   const db = await getDb();
   if (!db) return;
   await db.update(users).set({ lastSignedIn }).where(eq(users.id, userId));
+}
+
+export async function getUserById(userId: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function getEntryUsageByUserId(userId: number) {
+  const db = await getDb();
+  if (!db) return 0;
+  const [recordings, writtenMemories] = await Promise.all([
+    db.select({ id: chapters.id }).from(chapters).innerJoin(projects, eq(chapters.projectId, projects.id)).where(and(eq(projects.userId, userId), isNotNull(chapters.mediaUrl))),
+    db.select({ id: memories.id }).from(memories).where(and(eq(memories.userId, userId), eq(memories.sourceType, "written"))),
+  ]);
+  return recordings.length + writtenMemories.length;
+}
+
+export async function getPasswordTrialAccounts() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select({ id: users.id, name: users.name, email: users.email, accountStatus: users.accountStatus, entryAllowance: users.entryAllowance, createdAt: users.createdAt, lastSignedIn: users.lastSignedIn }).from(users).where(eq(users.loginMethod, "password_trial"));
+}
+
+export async function activateUserEntryPlan(userId: number, entryAllowance: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(users).set({ accountStatus: "active", entryAllowance }).where(eq(users.id, userId));
+  return getUserById(userId);
+}
+
+export async function getPendingUpgradeRequestByUserId(userId: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(upgradeRequests).where(and(eq(upgradeRequests.userId, userId), eq(upgradeRequests.status, "requested"))).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function createUpgradeRequest(request: InsertUpgradeRequest) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(upgradeRequests).values(request);
+  const insertId = (result as any)[0]?.insertId;
+  const created = await db.select().from(upgradeRequests).where(eq(upgradeRequests.id, insertId)).limit(1);
+  return created[0];
 }
 
 // ─── Project queries ───

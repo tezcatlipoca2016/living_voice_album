@@ -13,7 +13,8 @@ export const users = mysqlTable("users", {
   passwordHash: varchar("passwordHash", { length: 512 }),
   trialStartedAt: timestamp("trialStartedAt"),
   trialEndsAt: timestamp("trialEndsAt"),
-  accountStatus: mysqlEnum("accountStatus", ["trial", "active", "expired"]).default("active").notNull(),
+  accountStatus: mysqlEnum("accountStatus", ["trial", "active", "upgrade_required", "expired"]).default("active").notNull(),
+  entryAllowance: int("entryAllowance").default(10).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
@@ -21,6 +22,24 @@ export const users = mysqlTable("users", {
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
+
+/**
+ * A client’s request to activate a paid entry plan. Requests are intentionally
+ * separate from account status so an administrator can confirm payment before
+ * enabling additional story entries.
+ */
+export const upgradeRequests = mysqlTable("upgradeRequests", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  planCode: mysqlEnum("planCode", ["legacy_50"]).default("legacy_50").notNull(),
+  amountCents: int("amountCents").default(5000).notNull(),
+  status: mysqlEnum("status", ["requested", "activated", "cancelled"]).default("requested").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type UpgradeRequest = typeof upgradeRequests.$inferSelect;
+export type InsertUpgradeRequest = typeof upgradeRequests.$inferInsert;
 
 /**
  * A family legacy book project.

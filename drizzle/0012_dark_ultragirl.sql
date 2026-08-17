@@ -1,0 +1,2 @@
+ALTER TABLE `users` MODIFY COLUMN `accountStatus` enum('trial','active','upgrade_required','expired') NOT NULL DEFAULT 'active';--> statement-breakpoint
+ALTER TABLE `users` ADD `entryAllowance` int DEFAULT 10 NOT NULL;

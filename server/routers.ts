@@ -23,9 +23,15 @@ import {
   upsertUser,
   getUserByOpenId,
   getUserByEmail,
+  getUserById,
   createTrialUser,
   updateUserAccountStatus,
   updateUserLastSignedIn,
+  getEntryUsageByUserId,
+  getPasswordTrialAccounts,
+  activateUserEntryPlan,
+  getPendingUpgradeRequestByUserId,
+  createUpgradeRequest,
   getBookPagesByProjectId,
   getBookPageById,
   createBookPage,
@@ -90,20 +96,33 @@ import { hashPassword, verifyPassword } from "./passwords";
 import QRCode from "qrcode";
 import { nanoid } from "nanoid";
 
+async function assertEntryAllowance(user: { id: number; role: "user" | "admin"; entryAllowance: number; accountStatus: "trial" | "active" | "upgrade_required" | "expired" }) {
+  if (user.role === "admin") return { entriesUsed: 0, entriesRemaining: Number.POSITIVE_INFINITY };
+  const entriesUsed = await getEntryUsageByUserId(user.id);
+  const entriesRemaining = Math.max(0, user.entryAllowance - entriesUsed);
+  if (entriesRemaining <= 0) {
+    if (user.accountStatus !== "upgrade_required") await updateUserAccountStatus(user.id, "upgrade_required");
+    throw new Error(`You have used all ${user.entryAllowance} included story entries. Upgrade to the 50-entry Legacy Book plan to keep adding memories.`);
+  }
+  return { entriesUsed, entriesRemaining };
+}
+
 export const appRouter = router({
   system: systemRouter,
 
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
-    trialStatus: protectedProcedure.query(({ ctx }) => {
+    trialStatus: protectedProcedure.query(async ({ ctx }) => {
       const user = ctx.user;
-      const now = Date.now();
-      const trialEndsAt = user.trialEndsAt?.getTime() ?? null;
+      const entriesUsed = user.role === "admin" ? 0 : await getEntryUsageByUserId(user.id);
+      const entriesRemaining = user.role === "admin" ? null : Math.max(0, user.entryAllowance - entriesUsed);
       return {
         accountStatus: user.accountStatus,
         isTrial: user.accountStatus === "trial",
-        trialEndsAt,
-        remainingMs: trialEndsAt ? Math.max(0, trialEndsAt - now) : null,
+        entryAllowance: user.entryAllowance,
+        entriesUsed,
+        entriesRemaining,
+        upgradeRequired: user.role !== "admin" && entriesRemaining === 0,
       };
     }),
     logout: publicProcedure.mutation(({ ctx }) => {
@@ -123,7 +142,6 @@ export const appRouter = router({
         const existing = await getUserByEmail(email);
         if (existing) throw new Error("An account already uses this email. Please sign in instead.");
         const trialStartedAt = new Date();
-        const trialEndsAt = new Date(trialStartedAt.getTime() + 7 * 24 * 60 * 60 * 1000);
         const displayName = input.name?.trim() || email.split("@")[0] || "Family member";
         const user = await createTrialUser({
           openId: `trial_${nanoid(24)}`,
@@ -131,14 +149,12 @@ export const appRouter = router({
           email,
           passwordHash: await hashPassword(input.password),
           trialStartedAt,
-          trialEndsAt,
         });
         if (!user) throw new Error("Could not create your trial account. Please try again.");
-        const expiresInMs = trialEndsAt.getTime() - Date.now();
-        const sessionToken = await sdk.createSessionToken(user.openId, { name: user.name || displayName, expiresInMs });
+        const sessionToken = await sdk.createSessionToken(user.openId, { name: user.name || displayName, expiresInMs: ONE_YEAR_MS });
         const cookieOptions = getSessionCookieOptions(ctx.req);
-        ctx.res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: expiresInMs });
-        return { success: true, user, trialEndsAt: trialEndsAt.getTime() };
+        ctx.res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
+        return { success: true, user, entryAllowance: user.entryAllowance };
       }),
 
     passwordLogin: publicProcedure
@@ -148,18 +164,12 @@ export const appRouter = router({
         if (!user || user.loginMethod !== "password_trial" || !(await verifyPassword(input.password, user.passwordHash))) {
           throw new Error("Invalid email or password");
         }
-        const now = Date.now();
-        const trialEndsAt = user.trialEndsAt?.getTime() ?? 0;
-        if (user.accountStatus === "expired" || !trialEndsAt || trialEndsAt <= now) {
-          if (user.accountStatus !== "expired") await updateUserAccountStatus(user.id, "expired");
-          throw new Error("Your 7-day free trial has ended. Payment activation will be available soon.");
-        }
+        if (user.accountStatus === "expired") throw new Error("This account is no longer active. Please contact support.");
         await updateUserLastSignedIn(user.id);
-        const expiresInMs = trialEndsAt - now;
-        const sessionToken = await sdk.createSessionToken(user.openId, { name: user.name || "Family member", expiresInMs });
+        const sessionToken = await sdk.createSessionToken(user.openId, { name: user.name || "Family member", expiresInMs: ONE_YEAR_MS });
         const cookieOptions = getSessionCookieOptions(ctx.req);
-        ctx.res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: expiresInMs });
-        return { success: true, user, trialEndsAt };
+        ctx.res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
+        return { success: true, user, entryAllowance: user.entryAllowance };
       }),
 
     // ─── Admin/Password Login (for testing) ───
@@ -198,7 +208,53 @@ export const appRouter = router({
 
         const user = await getUserByOpenId(adminOpenId);
         return { success: true, user };
+    }),
+  }),
+
+  admin: router({
+    accounts: protectedProcedure.query(async ({ ctx }) => {
+      if (ctx.user.role !== "admin") throw new Error("Admin access required");
+      const accounts = await getPasswordTrialAccounts();
+      return Promise.all(accounts.map(async account => {
+        const entriesUsed = await getEntryUsageByUserId(account.id);
+        return { ...account, entriesUsed, entriesRemaining: Math.max(0, account.entryAllowance - entriesUsed) };
+      }));
+    }),
+    activateEntryPlan: protectedProcedure
+      .input(z.object({ userId: z.number(), entryAllowance: z.number().int().min(1).max(500).default(50) }))
+      .mutation(async ({ ctx, input }) => {
+        if (ctx.user.role !== "admin") throw new Error("Admin access required");
+        const account = await getUserById(input.userId);
+        if (!account || account.loginMethod !== "password_trial") throw new Error("Trial account not found");
+        return activateUserEntryPlan(input.userId, input.entryAllowance);
       }),
+    setAccountStatus: protectedProcedure
+      .input(z.object({ userId: z.number(), accountStatus: z.enum(["trial", "active", "upgrade_required", "expired"]) }))
+      .mutation(async ({ ctx, input }) => {
+        if (ctx.user.role !== "admin") throw new Error("Admin access required");
+        const account = await getUserById(input.userId);
+        if (!account || account.loginMethod !== "password_trial") throw new Error("Trial account not found");
+        await updateUserAccountStatus(input.userId, input.accountStatus);
+        return getUserById(input.userId);
+      }),
+  }),
+
+  upgrade: router({
+    status: protectedProcedure.query(async ({ ctx }) => {
+      const entriesUsed = ctx.user.role === "admin" ? 0 : await getEntryUsageByUserId(ctx.user.id);
+      const entriesRemaining = ctx.user.role === "admin" ? null : Math.max(0, ctx.user.entryAllowance - entriesUsed);
+      const pendingRequest = await getPendingUpgradeRequestByUserId(ctx.user.id);
+      return { entryAllowance: ctx.user.entryAllowance, entriesUsed, entriesRemaining, accountStatus: ctx.user.accountStatus, pendingRequest };
+    }),
+    requestActivation: protectedProcedure.mutation(async ({ ctx }) => {
+      if (ctx.user.role === "admin") throw new Error("Administrator accounts do not need a paid entry plan");
+      const entriesUsed = await getEntryUsageByUserId(ctx.user.id);
+      if (entriesUsed < ctx.user.entryAllowance) throw new Error(`You still have ${ctx.user.entryAllowance - entriesUsed} free story entries remaining.`);
+      const existing = await getPendingUpgradeRequestByUserId(ctx.user.id);
+      if (existing) return existing;
+      await updateUserAccountStatus(ctx.user.id, "upgrade_required");
+      return createUpgradeRequest({ userId: ctx.user.id, planCode: "legacy_50", amountCents: 5000, status: "requested" });
+    }),
   }),
 
   // ─── Prompts (curated defaults) ───
@@ -483,6 +539,7 @@ Return the questions as a JSON object with this exact structure:
 
         const project = await getProjectById(chapter.projectId, ctx.user.id);
         if (!project) throw new Error("Not authorized");
+        if (!chapter.mediaUrl) await assertEntryAllowance(ctx.user);
 
         const buffer = Buffer.from(input.mediaData, "base64");
         const ext = input.mediaType === "video" ? "mp4" : "mp3";
@@ -1108,6 +1165,7 @@ Return the result as a JSON object with this exact structure:
       .mutation(async ({ ctx, input }) => {
         const project = await getProjectById(input.projectId, ctx.user.id);
         if (!project) throw new Error("Project not found");
+        await assertEntryAllowance(ctx.user);
 
         // Use AI to extract keywords from the memory text for the word cloud
         let keywords: string[] = [];

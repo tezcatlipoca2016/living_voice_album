@@ -16,6 +16,7 @@ import { FirstBookGuide } from "@/components/FirstBookGuide";
 import { ExportCenter } from "@/components/ExportCenter";
 import { ShareCenter } from "@/components/ShareCenter";
 import { TagManager } from "@/components/TagManager";
+import { AdminAccountDashboard } from "@/components/AdminAccountDashboard";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -53,7 +54,7 @@ import {
 import { toast } from "sonner";
 import { startLogin } from "@/const";
 
-type View = "overview" | "record" | "tracker" | "prompts" | "ai" | "layout" | "mindmap" | "memory" | "timeline" | "production" | "collaborate" | "reliability" | "export" | "sharing" | "people";
+type View = "overview" | "record" | "tracker" | "prompts" | "ai" | "layout" | "mindmap" | "memory" | "timeline" | "production" | "collaborate" | "reliability" | "export" | "sharing" | "people" | "admin";
 
 export default function Dashboard() {
   const { user, loading } = useAuth();
@@ -172,6 +173,17 @@ export default function Dashboard() {
     );
   }
 
+  if (view === "admin") {
+    return (
+      <DashboardLayout>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          <Button variant="ghost" size="sm" className="w-fit" onClick={() => setView("overview")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Dashboard</Button>
+          {user.role === "admin" ? <AdminAccountDashboard /> : <Card className="max-w-xl mx-auto p-8 text-center"><UsersRound className="w-9 h-9 mx-auto text-primary/50" /><h2 className="font-display text-2xl font-semibold mt-4">Admin access only</h2><p className="text-muted-foreground mt-2">This account audience is available only to Living Voice Album administrators.</p></Card>}
+        </div>
+      </DashboardLayout>
+    );
+  }
+
   // ─── Overview View ───
   if (view === "overview") {
     return (
@@ -187,6 +199,7 @@ export default function Dashboard() {
                 Your family legacy projects and recordings.
               </p>
             </div>
+            {user.role === "admin" && <Button variant="outline" size="lg" onClick={() => setView("admin")}><UsersRound className="w-5 h-5 mr-2" />Account Audience</Button>}
             <Dialog open={showNewProject} onOpenChange={setShowNewProject}>
               <DialogTrigger asChild>
                 <Button size="lg" className="text-base rounded-xl">

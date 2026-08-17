@@ -64,9 +64,32 @@ export default function Pricing() {
             Pricing & Packages
           </h1>
           <p className="mt-6 text-lg md:text-xl text-muted-foreground leading-relaxed font-light">
-            One transparent package. Everything your family needs to preserve
-            voices, stories, and memories in a premium printed heirloom.
+            Begin with ten free story entries, grow your family archive with a
+            flexible 50-entry plan, and print when your legacy book is ready.
           </p>
+        </div>
+      </section>
+
+      {/* Entry-based starting plans */}
+      <section className="py-16 bg-secondary/10">
+        <div className="container max-w-5xl">
+          <div className="grid md:grid-cols-2 gap-6">
+            <Card className="p-8 rounded-3xl border-border/70">
+              <p className="text-xs uppercase tracking-[0.15em] text-primary font-semibold">Test the experience</p>
+              <h2 className="font-display text-3xl font-semibold mt-3">10 Free Story Entries</h2>
+              <p className="font-display text-5xl mt-5">$0</p>
+              <p className="text-sm text-muted-foreground mt-4 leading-relaxed">Record ten audio or video stories, or add ten written memories. There is no time limit and no payment detail during testing.</p>
+              <Button variant="outline" className="mt-7 w-full" onClick={handleCta}>Start Free Access</Button>
+            </Card>
+            <Card className="p-8 rounded-3xl border-primary/30 shadow-lg relative overflow-hidden">
+              <div className="absolute top-0 right-0 bg-primary text-primary-foreground text-xs font-semibold px-4 py-2 rounded-bl-xl">Best for building your book</div>
+              <p className="text-xs uppercase tracking-[0.15em] text-primary font-semibold">Entry activation</p>
+              <h2 className="font-display text-3xl font-semibold mt-3">50-Entry Legacy Plan</h2>
+              <p className="font-display text-5xl mt-5">$50</p>
+              <p className="text-sm text-muted-foreground mt-4 leading-relaxed">Includes 50 total story entries for a single family book, plus transcripts, AI story tools, layouts, private sharing, and export.</p>
+              <Button className="mt-7 w-full" onClick={() => { window.location.href = user ? "/upgrade" : "/login"; }}>Activate 50 Entries <ArrowRight className="ml-2 w-4 h-4" /></Button>
+            </Card>
+          </div>
         </div>
       </section>
 
