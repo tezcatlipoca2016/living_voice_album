@@ -22,6 +22,10 @@ import {
   deleteCustomPrompt,
   upsertUser,
   getUserByOpenId,
+  getUserByEmail,
+  createTrialUser,
+  updateUserAccountStatus,
+  updateUserLastSignedIn,
   getBookPagesByProjectId,
   getBookPageById,
   createBookPage,
@@ -82,6 +86,7 @@ import { storagePut, storageGetSignedUrl } from "./storage";
 import { transcribeAudio } from "./_core/voiceTranscription";
 import { invokeLLM } from "./_core/llm";
 import { sdk } from "./_core/sdk";
+import { hashPassword, verifyPassword } from "./passwords";
 import QRCode from "qrcode";
 import { nanoid } from "nanoid";
 
@@ -90,11 +95,72 @@ export const appRouter = router({
 
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
+    trialStatus: protectedProcedure.query(({ ctx }) => {
+      const user = ctx.user;
+      const now = Date.now();
+      const trialEndsAt = user.trialEndsAt?.getTime() ?? null;
+      return {
+        accountStatus: user.accountStatus,
+        isTrial: user.accountStatus === "trial",
+        trialEndsAt,
+        remainingMs: trialEndsAt ? Math.max(0, trialEndsAt - now) : null,
+      };
+    }),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
       return { success: true } as const;
     }),
+
+    register: publicProcedure
+      .input(z.object({
+        email: z.string().email().max(320),
+        password: z.string().min(8, "Use at least 8 characters").max(128),
+        name: z.string().trim().min(1).max(255).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const email = input.email.trim().toLowerCase();
+        const existing = await getUserByEmail(email);
+        if (existing) throw new Error("An account already uses this email. Please sign in instead.");
+        const trialStartedAt = new Date();
+        const trialEndsAt = new Date(trialStartedAt.getTime() + 7 * 24 * 60 * 60 * 1000);
+        const displayName = input.name?.trim() || email.split("@")[0] || "Family member";
+        const user = await createTrialUser({
+          openId: `trial_${nanoid(24)}`,
+          name: displayName,
+          email,
+          passwordHash: await hashPassword(input.password),
+          trialStartedAt,
+          trialEndsAt,
+        });
+        if (!user) throw new Error("Could not create your trial account. Please try again.");
+        const expiresInMs = trialEndsAt.getTime() - Date.now();
+        const sessionToken = await sdk.createSessionToken(user.openId, { name: user.name || displayName, expiresInMs });
+        const cookieOptions = getSessionCookieOptions(ctx.req);
+        ctx.res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: expiresInMs });
+        return { success: true, user, trialEndsAt: trialEndsAt.getTime() };
+      }),
+
+    passwordLogin: publicProcedure
+      .input(z.object({ email: z.string().email().max(320), password: z.string().min(1).max(128) }))
+      .mutation(async ({ ctx, input }) => {
+        const user = await getUserByEmail(input.email);
+        if (!user || user.loginMethod !== "password_trial" || !(await verifyPassword(input.password, user.passwordHash))) {
+          throw new Error("Invalid email or password");
+        }
+        const now = Date.now();
+        const trialEndsAt = user.trialEndsAt?.getTime() ?? 0;
+        if (user.accountStatus === "expired" || !trialEndsAt || trialEndsAt <= now) {
+          if (user.accountStatus !== "expired") await updateUserAccountStatus(user.id, "expired");
+          throw new Error("Your 7-day free trial has ended. Payment activation will be available soon.");
+        }
+        await updateUserLastSignedIn(user.id);
+        const expiresInMs = trialEndsAt - now;
+        const sessionToken = await sdk.createSessionToken(user.openId, { name: user.name || "Family member", expiresInMs });
+        const cookieOptions = getSessionCookieOptions(ctx.req);
+        ctx.res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: expiresInMs });
+        return { success: true, user, trialEndsAt };
+      }),
 
     // ─── Admin/Password Login (for testing) ───
     adminLogin: publicProcedure

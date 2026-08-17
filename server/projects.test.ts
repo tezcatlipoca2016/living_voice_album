@@ -351,6 +351,10 @@ vi.mock("./db", () => ({
   deleteStoryReaction: vi.fn().mockResolvedValue(undefined),
   getProjectActivityByProjectId: vi.fn().mockResolvedValue([{ id: 1, projectId: 1, actorName: "Test User", eventType: "project_created", description: "Created this legacy book project", createdAt: new Date() }]),
   recordProjectActivity: vi.fn().mockResolvedValue({ id: 2, projectId: 1, actorName: "Test User", eventType: "project_updated", description: "Updated project settings", createdAt: new Date() }),
+  getUserByEmail: vi.fn(),
+  createTrialUser: vi.fn().mockResolvedValue({ id: 2, openId: "trial_test-user", name: "Test family", email: "family@example.com", loginMethod: "password_trial", role: "user", passwordHash: "salt:hash", trialStartedAt: new Date(), trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), accountStatus: "trial", createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() }),
+  updateUserAccountStatus: vi.fn().mockResolvedValue(undefined),
+  updateUserLastSignedIn: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Mock storage
@@ -377,6 +381,9 @@ vi.mock("./_core/voiceTranscription", () => ({
     duration: 30.5,
   }),
 }));
+
+vi.mock("./_core/sdk", () => ({ sdk: { createSessionToken: vi.fn().mockResolvedValue("trial-session-token") } }));
+vi.mock("./passwords", () => ({ hashPassword: vi.fn().mockResolvedValue("salt:hash"), verifyPassword: vi.fn().mockResolvedValue(true) }));
 
 // Mock LLM
 vi.mock("./_core/llm", () => ({
@@ -449,7 +456,7 @@ function createAuthContext(): { ctx: TrpcContext } {
       protocol: "https",
       headers: { host: "localhost:3000" },
     } as TrpcContext["req"],
-    res: {} as TrpcContext["res"],
+    res: { cookie: vi.fn() } as TrpcContext["res"],
   };
 
   return { ctx };
@@ -966,5 +973,39 @@ describe("collaborators.suggestFromStories", () => {
     const result = await caller.collaborators.suggestFromStories({ projectId: 1 });
     expect(result.suggestions).toHaveLength(1);
     expect(result.suggestions[0]).toMatchObject({ name: "Uncle Joe", suggestedRole: "contributor" });
+  });
+});
+
+describe("auth.register", () => {
+  it("creates a seven-day trial account and writes a short-lived session cookie", async () => {
+    const database = await import("./db");
+    vi.mocked(database.getUserByEmail).mockResolvedValueOnce(undefined);
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.auth.register({ email: "family@example.com", password: "family-story-2026" });
+    expect(result.success).toBe(true);
+    expect(result.user?.accountStatus).toBe("trial");
+    expect(result.trialEndsAt).toBeGreaterThan(Date.now() + 6 * 24 * 60 * 60 * 1000);
+    expect((ctx.res.cookie as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalled();
+  });
+});
+
+describe("auth.passwordLogin", () => {
+  it("allows a current trial account to sign in with its password", async () => {
+    const database = await import("./db");
+    vi.mocked(database.getUserByEmail).mockResolvedValueOnce({ id: 3, openId: "trial_active", name: "Trial Family", email: "trial@example.com", loginMethod: "password_trial", role: "user", passwordHash: "salt:hash", trialStartedAt: new Date(), trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000), accountStatus: "trial", createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() });
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    const result = await caller.auth.passwordLogin({ email: "trial@example.com", password: "family-story-2026" });
+    expect(result.success).toBe(true);
+    expect(result.trialEndsAt).toBeGreaterThan(Date.now());
+  });
+
+  it("rejects an expired trial before issuing a new session", async () => {
+    const database = await import("./db");
+    vi.mocked(database.getUserByEmail).mockResolvedValueOnce({ id: 4, openId: "trial_expired", name: "Expired Family", email: "expired@example.com", loginMethod: "password_trial", role: "user", passwordHash: "salt:hash", trialStartedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000), trialEndsAt: new Date(Date.now() - 60_000), accountStatus: "trial", createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() });
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    await expect(caller.auth.passwordLogin({ email: "expired@example.com", password: "family-story-2026" })).rejects.toThrow("7-day free trial has ended");
   });
 });

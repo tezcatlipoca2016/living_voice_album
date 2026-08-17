@@ -78,6 +78,13 @@
       "when": 1786770294727,
       "tag": "0010_slippery_alex_power",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "5",
+      "when": 1786942280015,
+      "tag": "0011_sturdy_quasimodo",
+      "breakpoints": true
     }
   ]
 }

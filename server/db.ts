@@ -99,6 +99,49 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
+export async function getUserByEmail(email: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(users).where(eq(users.email, email.trim().toLowerCase())).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function createTrialUser(input: {
+  openId: string;
+  name: string;
+  email: string;
+  passwordHash: string;
+  trialStartedAt: Date;
+  trialEndsAt: Date;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.insert(users).values({
+    openId: input.openId,
+    name: input.name,
+    email: input.email.trim().toLowerCase(),
+    loginMethod: "password_trial",
+    passwordHash: input.passwordHash,
+    trialStartedAt: input.trialStartedAt,
+    trialEndsAt: input.trialEndsAt,
+    accountStatus: "trial",
+    lastSignedIn: input.trialStartedAt,
+  });
+  return getUserByOpenId(input.openId);
+}
+
+export async function updateUserAccountStatus(userId: number, accountStatus: "trial" | "active" | "expired") {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(users).set({ accountStatus }).where(eq(users.id, userId));
+}
+
+export async function updateUserLastSignedIn(userId: number, lastSignedIn = new Date()) {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(users).set({ lastSignedIn }).where(eq(users.id, userId));
+}
+
 // ─── Project queries ───
 
 export async function getProjectsByUserId(userId: number) {

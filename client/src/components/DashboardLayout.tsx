@@ -27,6 +27,7 @@ import { useLocation } from "wouter";
 import { DashboardLayoutSkeleton } from './DashboardLayoutSkeleton';
 import { Button } from "./ui/button";
 import { AccessibilityControls } from "./AccessibilityControls";
+import { TrialStatusBanner } from "./TrialStatusBanner";
 
 const menuItems = [
   { icon: BookHeart, label: "My Legacy Books", path: "/dashboard" },
@@ -257,6 +258,7 @@ function DashboardLayoutContent({
             </div>
           </div>
         )}
+        <TrialStatusBanner />
         <main className="flex-1 p-4">{children}</main>
       </SidebarInset>
     </>

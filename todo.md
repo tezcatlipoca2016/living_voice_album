@@ -119,3 +119,11 @@
 - [x] Add AI invite suggestions that identify family members mentioned in transcript content
 - [x] Build an interactive flipbook preview in the final print review workflow
 - [x] Add automated tests and complete a final verification pass for all three features
+
+## Phase 14: Seven-Day Email and Password Trial Accounts
+
+- [x] Review existing authentication, session issuance, and login routing before extending access
+- [x] Add password hash, trial start, trial end, and account-status fields safely to the user model
+- [x] Add secure email/password registration and login with a seven-day trial access policy
+- [x] Add signup and sign-in UI plus a clear trial-time-remaining notice in the dashboard
+- [x] Add tests for password authentication, expired trials, and access control; verify the flow end-to-end
