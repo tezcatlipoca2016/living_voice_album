@@ -25,6 +25,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useMediaRecorder } from "@/hooks/useMediaRecorder";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { updateRecordingDraftContext } from "@/lib/recordingDraftStore";
+import { RecordingRecoveryPanel } from "@/components/RecordingRecoveryPanel";
 import {
   saveQuickRecording,
   type QuickRecordingDraft,
@@ -50,6 +53,9 @@ function memoryKeywords(value: string | null) {
 
 export function MemoryLane({ projectId, onBusyChange }: MemoryLaneProps) {
   const utils = trpc.useUtils();
+  const { user } = useAuth();
+  const [recovering, setRecovering] = useState(false);
+  const recorderRef = useRef<ReturnType<typeof useMediaRecorder> | null>(null);
   const [memoryText, setMemoryText] = useState("");
   const [selectedWord, setSelectedWord] = useState<string | null>(null);
   const [showRecordDialog, setShowRecordDialog] = useState(false);
@@ -115,8 +121,34 @@ export function MemoryLane({ projectId, onBusyChange }: MemoryLaneProps) {
         listChapters: () =>
           utils.chapters.list.fetch({ projectId: draft.projectId }),
         createChapter: input => createChapter.mutateAsync(input),
-        uploadRecording: input => uploadRecording.mutateAsync(input),
+        onChapterReady: async chapterId => {
+          const localId = recorderRef.current?.activeDraftId;
+          if (!localId || !user) return;
+          await updateRecordingDraftContext(localId, user.id, { chapterId });
+        },
+        uploadRecording: async input => {
+          const result = await uploadRecording.mutateAsync(input);
+          if (result.recordingSaved !== true)
+            throw new Error(
+              "The server did not confirm saving your recording."
+            );
+          if (
+            result.qrCodeStatus === "failed" ||
+            result.transcriptionStatus === "failed"
+          )
+            toast.info(
+              "Your recording is saved. QR or transcript processing can be retried in the recording dashboard."
+            );
+          return result;
+        },
       });
+      try {
+        await recorderRef.current?.markDraftSaved();
+      } catch {
+        toast.warning(
+          "Your story is saved, but this device could not remove its backup. You may discard it after checking playback."
+        );
+      }
       setSaveStatus("saved");
       toast.success("Your voice story is saved to your book.");
       refreshSavedData();
@@ -135,6 +167,16 @@ export function MemoryLane({ projectId, onBusyChange }: MemoryLaneProps) {
 
   const recorder = useMediaRecorder({
     mediaType: "audio",
+    draftContext: user
+      ? {
+          ownerId: user.id,
+          projectId,
+          promptText: generatedPrompt || "A family memory",
+          keyword: selectedWord || "Memory",
+          mediaType: "audio",
+          source: "memory",
+        }
+      : undefined,
     onRecordingComplete: async (blob, durationSeconds) => {
       const target = captureContext.current;
       if (!target) return;
@@ -144,6 +186,7 @@ export function MemoryLane({ projectId, onBusyChange }: MemoryLaneProps) {
       await saveDraft(draft);
     },
   });
+  recorderRef.current = recorder;
   const capturing = [
     "starting",
     "recording",
@@ -152,7 +195,11 @@ export function MemoryLane({ projectId, onBusyChange }: MemoryLaneProps) {
   ].includes(recorder.state);
   const unsaved = Boolean(recordedBlob && saveStatus !== "saved");
   const busy =
-    capturing || saveStatus === "saving" || unsaved || createMemory.isPending;
+    capturing ||
+    saveStatus === "saving" ||
+    unsaved ||
+    createMemory.isPending ||
+    recovering;
 
   useEffect(() => {
     if (!recordedBlob) {
@@ -251,6 +298,15 @@ export function MemoryLane({ projectId, onBusyChange }: MemoryLaneProps) {
           a new voice story.
         </p>
       </div>
+      {user && (
+        <RecordingRecoveryPanel
+          ownerId={user.id}
+          projectId={projectId}
+          disabled={capturing || unsaved || createMemory.isPending}
+          onSaved={refreshSavedData}
+          onBusyChange={setRecovering}
+        />
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="space-y-4">
           <Card className="p-6">
@@ -540,6 +596,24 @@ export function MemoryLane({ projectId, onBusyChange }: MemoryLaneProps) {
               className="flex flex-col items-center gap-3 py-2"
               aria-live="polite"
             >
+              {recorder.draftStatus === "protected" &&
+                saveStatus !== "saved" && (
+                  <p className="text-sm text-primary">
+                    Saved on this device — not yet saved to your book. Browser
+                    data can be cleared; keep a download for important stories.
+                  </p>
+                )}
+              {recorder.draftStatus === "saving" && (
+                <p className="text-sm text-muted-foreground">
+                  Saving a local recording backup…
+                </p>
+              )}
+              {recorder.draftStatus === "unavailable" && (
+                <p role="alert" className="text-sm text-destructive">
+                  {recorder.draftError || "Local backup is unavailable."} Keep
+                  this page open and download your recording if saving fails.
+                </p>
+              )}
               {!recordedBlob && !capturing && (
                 <Button
                   size="lg"
@@ -632,8 +706,16 @@ export function MemoryLane({ projectId, onBusyChange }: MemoryLaneProps) {
                           window.confirm(
                             "Discard this unsaved recording? Download it first if you want to keep it."
                           )
-                        )
-                          resetCapture();
+                        ) {
+                          void recorder
+                            .discardDraft()
+                            .then(resetCapture)
+                            .catch(() =>
+                              toast.error(
+                                "Could not remove the device backup. Try again before discarding."
+                              )
+                            );
+                        }
                       }}
                     >
                       Discard

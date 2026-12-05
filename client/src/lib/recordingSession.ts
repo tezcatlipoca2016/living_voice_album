@@ -19,6 +19,20 @@ export interface RecordingSnapshot {
   recordingBlob: Blob | null;
 }
 
+export interface RecordingChunk {
+  blob: Blob;
+  sequence: number;
+  durationSeconds: number;
+  mimeType: string;
+}
+
+/** Snapshotted at start. Storage failures must not interrupt the device recording. */
+export interface RecordingJournalCallbacks {
+  onChunk?: (chunk: RecordingChunk) => void | Promise<void>;
+  /** Reset/unmount/device error: final available chunks have been delivered, but capture is partial. */
+  onInterrupted?: () => void | Promise<void>;
+}
+
 export const initialRecordingSnapshot: RecordingSnapshot = {
   state: "idle",
   error: null,
@@ -75,17 +89,24 @@ export function selectRecordingMimeType(mediaType: "audio" | "video"): string {
   );
 }
 
-/** Browser resources are owned by a generation; reset invalidates all pending work. */
+interface Capture {
+  recorder: MediaRecorder;
+  stream: MediaStream;
+  startedAt: number;
+  stoppedAt: number | null;
+  interrupted: boolean;
+  removeTrackListeners: (() => void)[];
+  released: boolean;
+}
+
+/** Browser resources are owned by a generation; reset invalidates normal completion,
+ * but allows the old recorder's final data event to drain into its original journal. */
 export class RecordingSession {
   private snapshot: RecordingSnapshot = { ...initialRecordingSnapshot };
   private listener: ((snapshot: RecordingSnapshot) => void) | null = null;
   private generation = 0;
-  private recorder: MediaRecorder | null = null;
-  private mediaStream: MediaStream | null = null;
+  private capture: Capture | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
-  private removeTrackListeners: (() => void)[] = [];
-  private startedAt = 0;
-  private stoppedAt: number | null = null;
 
   getSnapshot() {
     return this.snapshot;
@@ -101,36 +122,39 @@ export class RecordingSession {
     this.listener?.(this.snapshot);
   }
 
-  private releaseDevices() {
+  private clearTimer() {
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
-    this.removeTrackListeners.forEach(remove => remove());
-    this.removeTrackListeners = [];
-    this.mediaStream?.getTracks().forEach(track => track.stop());
-    this.mediaStream = null;
   }
 
-  private detachRecorder() {
-    const recorder = this.recorder;
-    this.recorder = null;
-    if (!recorder) return;
-    recorder.ondataavailable = null;
-    recorder.onstop = null;
-    recorder.onerror = null;
-    if (recorder.state !== "inactive") {
+  private releaseDevices(capture: Capture) {
+    if (capture.released) return;
+    capture.released = true;
+    capture.removeTrackListeners.forEach(remove => remove());
+    capture.stream.getTracks().forEach(track => track.stop());
+  }
+
+  private interruptCapture() {
+    this.clearTimer();
+    const capture = this.capture;
+    this.capture = null;
+    if (!capture) return;
+    capture.interrupted = true;
+    capture.stoppedAt ??= Date.now();
+    // Keep final data/stop handlers attached. stop() queues a final chunk in browsers.
+    if (capture.recorder.state !== "inactive") {
       try {
-        recorder.stop();
+        capture.recorder.stop();
       } catch {
-        /* Device may already be disconnected. */
+        /* Already disconnected. Prior chunks remain safe. */
       }
     }
+    this.releaseDevices(capture);
   }
 
   reset() {
     ++this.generation;
-    this.detachRecorder();
-    this.releaseDevices();
-    this.stoppedAt = null;
+    this.interruptCapture();
     this.update({ ...initialRecordingSnapshot });
   }
 
@@ -141,13 +165,17 @@ export class RecordingSession {
 
   async start(
     mediaType: "audio" | "video",
-    onComplete?: RecordingComplete
+    onComplete?: RecordingComplete,
+    journal: RecordingJournalCallbacks = {}
   ): Promise<boolean> {
     if (["starting", "recording", "stopping"].includes(this.snapshot.state))
       return false;
     this.reset();
     const generation = this.generation;
+    // Copy callback properties so callers cannot switch journals during a capture.
+    const { onChunk, onInterrupted } = journal;
     this.update({ state: "starting" });
+    let acquiredStream: MediaStream | null = null;
     try {
       if (globalThis.isSecureContext === false) {
         throw new Error(
@@ -171,30 +199,72 @@ export class RecordingSession {
             }
           : { audio: true }
       );
+      acquiredStream = stream;
       if (generation !== this.generation) {
         stream.getTracks().forEach(track => track.stop());
         return false;
       }
-      this.mediaStream = stream;
       const mimeType = selectRecordingMimeType(mediaType);
       const recorder = mimeType
         ? new MediaRecorder(stream, { mimeType })
         : new MediaRecorder(stream);
-      this.recorder = recorder;
+      const capture: Capture = {
+        recorder,
+        stream,
+        startedAt: Date.now(),
+        stoppedAt: null,
+        interrupted: false,
+        removeTrackListeners: [],
+        released: false,
+      };
+      this.capture = capture;
       const chunks: Blob[] = [];
+      let sequence = 0;
+      let pendingChunks: Promise<void> | null = null;
       recorder.ondataavailable = event => {
-        if (generation === this.generation && event.data.size > 0)
-          chunks.push(event.data);
+        if (!event.data.size) return;
+        chunks.push(event.data);
+        const chunk: RecordingChunk = {
+          blob: event.data,
+          sequence: sequence++,
+          durationSeconds: Math.max(
+            0,
+            Math.round(
+              ((capture.stoppedAt ?? Date.now()) - capture.startedAt) / 1000
+            )
+          ),
+          mimeType: recorder.mimeType || event.data.type || mimeType,
+        };
+        if (onChunk) {
+          // Preserve delivery order, absorb storage errors, and still wait before completion.
+          pendingChunks = (pendingChunks ?? Promise.resolve())
+            .then(() => onChunk(chunk))
+            .then(
+              () => undefined,
+              () => undefined
+            );
+        }
       };
       recorder.onstop = () => {
-        if (generation !== this.generation) return;
-        this.stoppedAt ??= Date.now();
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        recorder.onerror = null;
+        capture.stoppedAt ??= Date.now();
+        this.releaseDevices(capture);
+        if (this.capture === capture) {
+          this.capture = null;
+          this.clearTimer();
+        }
+        if (capture.interrupted || generation !== this.generation) {
+          void (pendingChunks ?? Promise.resolve())
+            .then(() => onInterrupted?.())
+            .catch(() => undefined);
+          return;
+        }
         const duration = Math.max(
           1,
-          Math.round((this.stoppedAt - this.startedAt) / 1000)
+          Math.round((capture.stoppedAt - capture.startedAt) / 1000)
         );
-        this.detachRecorder();
-        this.releaseDevices();
         const blob = new Blob(chunks, {
           type:
             recorder.mimeType ||
@@ -215,27 +285,27 @@ export class RecordingSession {
           });
           return;
         }
-        // Callbacks can upload asynchronously. Keep the duplicate-start guard until they settle.
+        // Do not start another capture while journal finalization/upload is pending.
         void (async () => {
           try {
+            if (pendingChunks) await pendingChunks;
+            if (generation !== this.generation) return;
             await onComplete?.(blob, duration);
             if (generation === this.generation)
               this.update({ state: "stopped" });
           } catch (error) {
-            if (generation === this.generation) {
+            if (generation === this.generation)
               this.update({
                 state: "error",
                 error: `Recording captured, but processing failed: ${error instanceof Error ? error.message : "Please try again."}`,
               });
-            }
           }
         })();
       };
       recorder.onerror = () => {
         if (generation !== this.generation) return;
         ++this.generation;
-        this.detachRecorder();
-        this.releaseDevices();
+        this.interruptCapture();
         this.update({
           state: "error",
           stream: null,
@@ -246,27 +316,25 @@ export class RecordingSession {
       stream.getTracks().forEach(track => {
         const onEnded = () => this.stop();
         track.addEventListener("ended", onEnded);
-        this.removeTrackListeners.push(() =>
+        capture.removeTrackListeners.push(() =>
           track.removeEventListener("ended", onEnded)
         );
       });
-      recorder.start();
-      this.startedAt = Date.now();
-      this.stoppedAt = null;
+      recorder.start(1000);
       this.update({ state: "recording", stream });
       this.timer = setInterval(() => {
         this.update({
           durationSeconds: Math.max(
             0,
-            Math.round((Date.now() - this.startedAt) / 1000)
+            Math.round((Date.now() - capture.startedAt) / 1000)
           ),
         });
       }, 1000);
       return true;
     } catch (error) {
       if (generation !== this.generation) return false;
-      this.detachRecorder();
-      this.releaseDevices();
+      if (this.capture) this.interruptCapture();
+      else acquiredStream?.getTracks().forEach(track => track.stop());
       this.update({
         state: "error",
         stream: null,
@@ -281,19 +349,18 @@ export class RecordingSession {
       this.reset();
       return;
     }
-    if (this.snapshot.state !== "recording" || !this.recorder) return;
-    this.stoppedAt = Date.now();
-    if (this.timer !== null) clearInterval(this.timer);
-    this.timer = null;
+    const capture = this.capture;
+    if (this.snapshot.state !== "recording" || !capture) return;
+    capture.stoppedAt = Date.now();
+    this.clearTimer();
     this.update({ state: "stopping" });
     try {
-      this.recorder.stop();
-      // MediaRecorder still flushes its final data/stop events after tracks are released.
-      this.releaseDevices();
+      capture.recorder.stop();
+      // Browsers still deliver the final data/stop events after tracks are released.
+      this.releaseDevices(capture);
       this.update({ stream: null });
     } catch (error) {
-      this.detachRecorder();
-      this.releaseDevices();
+      this.interruptCapture();
       this.update({
         state: "error",
         stream: null,

@@ -65,6 +65,87 @@ afterEach(() => {
 });
 
 describe("recording lifecycle", () => {
+  it("starts with one-second chunks, delivers sequence order and drains journal before completion", async () => {
+    const firstWrite = deferred<void>();
+    const events: string[] = [];
+    const onChunk = vi.fn(async ({ sequence }: { sequence: number }) => {
+      events.push(`chunk-${sequence}`);
+      if (sequence === 0) await firstWrite.promise;
+    });
+    const complete = vi.fn(() => {
+      events.push("complete");
+    });
+    await session.start("audio", complete, { onChunk });
+    const recorder = FakeRecorder.instances[0];
+    expect(recorder.start).toHaveBeenCalledWith(1000);
+    recorder.ondataavailable?.({ data: new Blob(["a"]) });
+    recorder.ondataavailable?.({ data: new Blob(["b"]) });
+    session.stop();
+    recorder.finish("c");
+    await Promise.resolve();
+    expect(events).toEqual(["chunk-0"]);
+    expect(complete).not.toHaveBeenCalled();
+    firstWrite.resolve();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(events).toEqual(["chunk-0", "chunk-1", "chunk-2", "complete"]);
+    expect(onChunk.mock.calls.map(([chunk]) => chunk.sequence)).toEqual([
+      0, 1, 2,
+    ]);
+    expect(await complete.mock.calls[0]?.[0]?.text?.()).toBe("abc");
+    expect(await session.getSnapshot().recordingBlob?.text()).toBe("abc");
+  });
+
+  it("does not let journal errors interrupt capture or suppress in-memory completion", async () => {
+    const complete = vi.fn();
+    await session.start("audio", complete, {
+      onChunk: () => {
+        throw new Error("quota");
+      },
+    });
+    const recorder = FakeRecorder.instances[0];
+    recorder.ondataavailable?.({ data: new Blob(["first"]) });
+    expect(session.getSnapshot().state).toBe("recording");
+    session.stop();
+    recorder.finish("last");
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(await complete.mock.calls[0][0].text()).toBe("firstlast");
+    expect(session.getSnapshot().state).toBe("stopped");
+  });
+
+  it("drains late final data into the original journal after disposal without uploading", async () => {
+    const onChunk = vi.fn();
+    const onInterrupted = vi.fn();
+    const complete = vi.fn();
+    await session.start("audio", complete, { onChunk, onInterrupted });
+    const recorder = FakeRecorder.instances[0];
+    recorder.ondataavailable?.({ data: new Blob(["before"]) });
+    session.dispose();
+    recorder.finish("after");
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(onChunk.mock.calls.map(([chunk]) => chunk.sequence)).toEqual([0, 1]);
+    expect(onInterrupted).toHaveBeenCalledTimes(1);
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("never sends old pending chunks/completion to a newly started generation", async () => {
+    const pending = deferred<void>();
+    const oldComplete = vi.fn();
+    const oldChunk = vi.fn(() => pending.promise);
+    await session.start("audio", oldComplete, { onChunk: oldChunk });
+    session.stop();
+    FakeRecorder.instances[0].finish();
+    await Promise.resolve();
+    session.reset();
+    const nextChunk = vi.fn();
+    await session.start("audio", undefined, { onChunk: nextChunk });
+    pending.resolve();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(nextChunk).not.toHaveBeenCalled();
+    expect(oldComplete).not.toHaveBeenCalled();
+    expect(session.getSnapshot().state).toBe("recording");
+  });
+
   it("guards duplicate starts during permission requests, recording, and async completion", async () => {
     const permission = deferred<MediaStream>();
     const processing = deferred<void>();

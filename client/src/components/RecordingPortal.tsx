@@ -20,6 +20,11 @@ import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import { StoryContextEditor } from "@/components/StoryContextEditor";
 import { FollowUpPrompts } from "@/components/FollowUpPrompts";
 import { toast } from "sonner";
+import { useAuth } from "@/_core/hooks/useAuth";
+import {
+  confirmFamilyRecordingSaved,
+  familyRecordingStage,
+} from "@/lib/familyMode";
 import {
   recordingBlobToBase64,
   recordingFileExtension,
@@ -53,15 +58,29 @@ interface RecordingPortalProps {
   onChaptersUpdated: () => void;
   initialChapterId?: number;
   onBusyChange?: (busy: boolean) => void;
+  simplified?: boolean;
+  initialAction?: "record" | "photo";
+  disabled?: boolean;
 }
 
 export function RecordingPortal({
+  projectId,
   chapters,
   onChaptersUpdated,
   initialChapterId,
   onBusyChange,
+  simplified = false,
+  initialAction = "record",
+  disabled = false,
 }: RecordingPortalProps) {
   const utils = trpc.useUtils();
+  const { user } = useAuth();
+  const [showMoreOptions, setShowMoreOptions] = useState(false);
+  const advancedVisible = !simplified || showMoreOptions;
+  const [savedChapterId, setSavedChapterId] = useState<number | null>(null);
+  const [savedPhotoChapterId, setSavedPhotoChapterId] = useState<number | null>(
+    null
+  );
   const [selectedChapterId, setSelectedChapterId] = useState<
     number | undefined
   >(initialChapterId);
@@ -75,6 +94,8 @@ export function RecordingPortal({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isPhotoSaving, setIsPhotoSaving] = useState(false);
+  const [isRequesting, setIsRequesting] = useState(false);
+  const [isDiscarding, setIsDiscarding] = useState(false);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const captureTargetRef = useRef<{
     chapterId: number;
@@ -143,6 +164,15 @@ export function RecordingPortal({
       result = await uploadCapturedRecording(recording, input =>
         uploadRecordingMutation.mutateAsync(input)
       );
+      await confirmFamilyRecordingSaved(result, async () => {
+        try {
+          await markDraftSaved();
+        } catch {
+          toast.warning(
+            "Your recording is saved to your book, but this device's recovery copy could not be cleared yet."
+          );
+        }
+      });
     } catch (error) {
       if (mountedRef.current) {
         const message =
@@ -161,6 +191,7 @@ export function RecordingPortal({
     if (!mountedRef.current) return;
     pendingRef.current = null;
     setPendingRecording(null);
+    setSavedChapterId(recording.chapterId);
     toast.success("Recording saved!");
     if (result.transcriptionStatus === "failed") {
       toast.warning(
@@ -184,10 +215,24 @@ export function RecordingPortal({
     durationSeconds,
     startRecording,
     stopRecording,
-    resetRecording,
     stream,
+    draftStatus,
+    draftError,
+    markDraftSaved,
+    discardDraft,
   } = useMediaRecorder({
     mediaType: recordingMode,
+    draftContext:
+      user && currentChapter
+        ? {
+            ownerId: user.id,
+            projectId,
+            chapterId: currentChapter.id,
+            promptText: currentChapter.promptText,
+            mediaType: recordingMode,
+            source: simplified ? "family" : "portal",
+          }
+        : undefined,
     onRecordingComplete: async (blob, duration) => {
       // useMediaRecorder captures this closure at start, even if chapter props later reorder.
       if (!currentChapter || !mountedRef.current) return;
@@ -205,7 +250,7 @@ export function RecordingPortal({
   });
 
   const isRecording = state === "recording";
-  const isStarting = state === "starting";
+  const isStarting = state === "starting" || isRequesting;
   const isStopping = state === "stopping";
   const isUploading = isSaving || isPhotoSaving;
   const latestUpload =
@@ -220,21 +265,23 @@ export function RecordingPortal({
   const displayTranscriptLanguage =
     currentChapter?.transcriptLanguage || latestUpload?.transcriptLanguage;
   // A failed upload is still unsaved work: keep navigation and parent unmount locked.
-  const isBusy =
+  const ownBusy =
     isStarting ||
     isRecording ||
     isStopping ||
     isUploading ||
+    isDiscarding ||
     pendingRecording !== null ||
     saveTranscriptMutation.isPending ||
     transcribeMutation.isPending ||
     generateTitleSummaryMutation.isPending;
+  const isBusy = disabled || ownBusy;
   const busyRef = useRef(isBusy);
   busyRef.current = isBusy;
 
   useEffect(() => {
-    busyCallbackRef.current?.(isBusy);
-  }, [isBusy]);
+    busyCallbackRef.current?.(ownBusy);
+  }, [ownBusy]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -299,11 +346,13 @@ export function RecordingPortal({
       !currentChapter ||
       busyRef.current ||
       startLockRef.current ||
+      disabled ||
       pendingRef.current ||
       photoLockRef.current
     )
       return;
     startLockRef.current = true;
+    setIsRequesting(true);
     busyRef.current = true;
     busyCallbackRef.current?.(true);
     setSelectedChapterId(currentChapter.id);
@@ -314,6 +363,7 @@ export function RecordingPortal({
     setSavedLiveTranscript(false);
     setShowLiveTranscript(true);
     setUploadError(null);
+    setSavedChapterId(null);
     try {
       const started = await startRecording();
       if (!mountedRef.current || captureTargetRef.current !== target) return;
@@ -326,6 +376,12 @@ export function RecordingPortal({
       }
     } finally {
       if (captureTargetRef.current === target) startLockRef.current = false;
+      if (
+        mountedRef.current &&
+        (captureTargetRef.current === target ||
+          captureTargetRef.current === null)
+      )
+        setIsRequesting(false);
     }
   };
 
@@ -334,14 +390,33 @@ export function RecordingPortal({
     stopRecording();
   };
 
-  const discardRecording = () => {
+  const discardRecording = async () => {
     if (uploadLockRef.current) return;
+    if (
+      !window.confirm(
+        "Discard this recording? This removes its on-device recovery copy too. Download a backup first if you want to keep it."
+      )
+    )
+      return;
+    setIsDiscarding(true);
+    // discardDraft cancels capture and explicitly deletes its journal. Calling
+    // reset first would detach the draft ID before the deletion can see it.
+    try {
+      await discardDraft();
+    } catch {
+      toast.error(
+        "The recovery copy could not be removed. Please try discarding again."
+      );
+      return;
+    } finally {
+      if (mountedRef.current) setIsDiscarding(false);
+    }
     captureTargetRef.current = null;
     pendingRef.current = null;
     startLockRef.current = false;
+    setIsRequesting(false);
     speechRecognition.stop();
     speechRecognition.reset();
-    resetRecording();
     setPendingRecording(null);
     setUploadError(null);
     setSavedLiveTranscript(false);
@@ -366,6 +441,7 @@ export function RecordingPortal({
         photoData,
         contentType: file.type || "image/jpeg",
       });
+      setSavedPhotoChapterId(chapterId);
       toast.success("Photo uploaded successfully!");
       updatedCallbackRef.current();
     } catch (error) {
@@ -395,6 +471,18 @@ export function RecordingPortal({
   const goNext = () => {
     if (currentIdx < chapters.length - 1) selectChapter(currentIdx + 1);
   };
+  const stage = familyRecordingStage({
+    starting: isStarting,
+    recording: isRecording,
+    stopping: isStopping,
+    uploading: isSaving,
+    pending: pendingRecording !== null,
+    saved:
+      savedChapterId === currentChapter?.id ||
+      Boolean(currentChapter?.mediaUrl),
+  });
+  const photoOnlyView =
+    simplified && initialAction === "photo" && !showMoreOptions;
 
   if (!currentChapter) {
     return (
@@ -410,55 +498,105 @@ export function RecordingPortal({
 
   return (
     <div className="flex flex-col gap-8">
+      {simplified && (
+        <div className="flex justify-center">
+          <Button
+            variant="outline"
+            size="lg"
+            className="min-h-12 text-base"
+            disabled={isBusy}
+            aria-expanded={showMoreOptions}
+            onClick={() => setShowMoreOptions(!showMoreOptions)}
+          >
+            {showMoreOptions ? "Hide more options" : "More options"}
+          </Button>
+        </div>
+      )}
+      {!photoOnlyView && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-2xl border bg-primary/5 p-5 text-center space-y-2"
+        >
+          <p className="text-xl font-semibold">{stage.label}</p>
+          <p className="text-base text-muted-foreground">{stage.description}</p>
+          {(isRecording || pendingRecording) && (
+            <p className="text-sm text-muted-foreground">
+              {draftStatus === "protected"
+                ? "On-device recovery copy protected in this browser."
+                : draftStatus === "saving"
+                  ? "Protecting an on-device recovery copy…"
+                  : "Keep this page open until the upload is confirmed."}
+            </p>
+          )}
+        </div>
+      )}
+      {draftStatus === "unavailable" && (
+        <div
+          role="alert"
+          className="rounded-xl border border-destructive/40 bg-destructive/5 p-4 text-base"
+        >
+          <strong>On-device recovery is unavailable.</strong>{" "}
+          {draftError || "Your browser could not protect a recovery copy."} Keep
+          this page open until your recording is saved. If saving fails,
+          download a backup before leaving.
+        </div>
+      )}
       {/* ─── Prompt Carousel ─── */}
       <div className="flex flex-col items-center">
         {/* Progress indicator */}
-        <div className="flex items-center gap-2 mb-6">
-          <span className="text-lg font-semibold text-foreground">
-            Chapter {currentIdx + 1}
-          </span>
-          <span className="text-muted-foreground">of {chapters.length}</span>
-        </div>
+        {advancedVisible && (
+          <>
+            <div className="flex items-center gap-2 mb-6">
+              <span className="text-lg font-semibold text-foreground">
+                Chapter {currentIdx + 1}
+              </span>
+              <span className="text-muted-foreground">
+                of {chapters.length}
+              </span>
+            </div>
 
-        {/* Navigation arrows */}
-        <div className="flex items-center gap-4 mb-6">
-          <button
-            onClick={goPrev}
-            disabled={isBusy || currentIdx === 0}
-            className="flex items-center justify-center w-12 h-12 rounded-full border-2 border-border hover:border-primary hover:bg-primary/5 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
-            aria-label="Previous prompt"
-          >
-            <ChevronLeft className="w-6 h-6" />
-          </button>
-
-          {/* Dot indicators */}
-          <div className="flex items-center gap-1.5">
-            {chapters.map((ch, i) => (
+            {/* Navigation arrows */}
+            <div className="flex items-center gap-4 mb-6">
               <button
-                key={ch.id}
-                onClick={() => selectChapter(i)}
-                disabled={isBusy}
-                className={`h-2.5 rounded-full transition-all ${
-                  i === currentIdx
-                    ? "w-8 bg-primary"
-                    : ch.status === "complete"
-                      ? "w-2.5 bg-primary/40"
-                      : "w-2.5 bg-border"
-                }`}
-                aria-label={`Go to chapter ${i + 1}`}
-              />
-            ))}
-          </div>
+                onClick={goPrev}
+                disabled={isBusy || currentIdx === 0}
+                className="flex items-center justify-center w-12 h-12 rounded-full border-2 border-border hover:border-primary hover:bg-primary/5 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+                aria-label="Previous prompt"
+              >
+                <ChevronLeft className="w-6 h-6" />
+              </button>
 
-          <button
-            onClick={goNext}
-            disabled={isBusy || currentIdx === chapters.length - 1}
-            className="flex items-center justify-center w-12 h-12 rounded-full border-2 border-border hover:border-primary hover:bg-primary/5 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
-            aria-label="Next prompt"
-          >
-            <ChevronRight className="w-6 h-6" />
-          </button>
-        </div>
+              {/* Dot indicators */}
+              <div className="flex items-center gap-1.5">
+                {chapters.map((ch, i) => (
+                  <button
+                    key={ch.id}
+                    onClick={() => selectChapter(i)}
+                    disabled={isBusy}
+                    className={`h-2.5 rounded-full transition-all ${
+                      i === currentIdx
+                        ? "w-8 bg-primary"
+                        : ch.status === "complete"
+                          ? "w-2.5 bg-primary/40"
+                          : "w-2.5 bg-border"
+                    }`}
+                    aria-label={`Go to chapter ${i + 1}`}
+                  />
+                ))}
+              </div>
+
+              <button
+                onClick={goNext}
+                disabled={isBusy || currentIdx === chapters.length - 1}
+                className="flex items-center justify-center w-12 h-12 rounded-full border-2 border-border hover:border-primary hover:bg-primary/5 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+                aria-label="Next prompt"
+              >
+                <ChevronRight className="w-6 h-6" />
+              </button>
+            </div>
+          </>
+        )}
 
         {/* Prompt card */}
         <div className="w-full max-w-2xl rounded-3xl border-2 border-border bg-card shadow-sm p-8 md:p-12 text-center">
@@ -518,173 +656,182 @@ export function RecordingPortal({
       )}
 
       {/* ─── Recording Controls ─── */}
-      <div className="flex flex-col items-center gap-6">
-        {/* Mode toggle */}
-        {!isRecording && (
-          <div className="flex items-center gap-2 p-1.5 rounded-2xl bg-secondary/60 border border-border">
-            <button
-              onClick={() => {
-                if (!busyRef.current) setRecordingMode("audio");
-              }}
-              disabled={isBusy}
-              className={`flex items-center gap-2 px-6 py-3 rounded-xl text-base font-semibold transition-all ${
-                recordingMode === "audio"
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Mic className="w-5 h-5" />
-              Audio Only
-            </button>
-            <button
-              onClick={() => {
-                if (!busyRef.current) setRecordingMode("video");
-              }}
-              disabled={isBusy}
-              className={`flex items-center gap-2 px-6 py-3 rounded-xl text-base font-semibold transition-all ${
-                recordingMode === "video"
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Camera className="w-5 h-5" />
-              Video
-            </button>
-          </div>
-        )}
-
-        {/* Timer display */}
-        {isRecording && (
-          <div className="flex items-center gap-3 px-6 py-3 rounded-full bg-destructive/10 border border-destructive/20">
-            <div className="w-3 h-3 rounded-full bg-destructive animate-pulse" />
-            <span className="text-xl font-semibold text-foreground tabular-nums">
-              {formatDuration(durationSeconds)}
-            </span>
-          </div>
-        )}
-
-        {/* Main recording button — "Press to Start Talking" */}
-        {!isRecording ? (
-          <button
-            onClick={handleStartRecording}
-            disabled={isBusy}
-            className="group flex flex-col items-center gap-3 disabled:opacity-50"
-          >
-            <div className="flex items-center justify-center w-32 h-32 rounded-full bg-primary shadow-2xl group-hover:shadow-primary/30 group-active:scale-95 transition-all duration-200">
-              {isUploading || isStarting || isStopping ? (
-                <Loader2 className="w-12 h-12 text-primary-foreground animate-spin" />
-              ) : (
-                <Mic className="w-12 h-12 text-primary-foreground" />
-              )}
-            </div>
-            <span className="text-xl font-bold text-primary">
-              {isStarting
-                ? "Starting microphone..."
-                : isSaving
-                  ? "Saving recording..."
-                  : isStopping
-                    ? "Finishing recording..."
-                    : "Press to Start Talking"}
-            </span>
-          </button>
-        ) : (
-          <button
-            onClick={handleStopRecording}
-            className="group flex flex-col items-center gap-3"
-          >
-            <div className="flex items-center justify-center w-32 h-32 rounded-full bg-destructive shadow-2xl group-active:scale-95 transition-all duration-200">
-              <Square
-                className="w-10 h-10 text-destructive-foreground"
-                fill="currentColor"
-              />
-            </div>
-            <span className="text-xl font-bold text-destructive">
-              Press to Stop
-            </span>
-          </button>
-        )}
-
-        {(isStarting || isRecording) && (
-          <Button variant="ghost" onClick={discardRecording}>
-            {isStarting
-              ? "Cancel microphone request"
-              : "Cancel and discard recording"}
-          </Button>
-        )}
-
-        {pendingRecording && !isSaving && (
-          <div
-            role="alert"
-            className="max-w-lg rounded-xl border border-destructive/30 p-5 text-center space-y-3"
-          >
-            <p className="font-semibold">
-              Your recording has not been saved yet.
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {uploadError ||
-                "Keep this page open and retry, or download a backup before leaving."}
-            </p>
-            <p className="text-sm text-muted-foreground">
-              Duration: {formatDuration(pendingRecording.durationSeconds)}
-            </p>
-            {downloadUrl &&
-              (pendingRecording.mediaType === "video" ? (
-                <video
-                  src={downloadUrl}
-                  controls
-                  className="w-full rounded-lg"
-                />
-              ) : (
-                <audio src={downloadUrl} controls className="w-full" />
-              ))}
-            <div className="flex flex-wrap justify-center gap-3">
-              <Button onClick={() => void saveRecording(pendingRecording)}>
-                Retry saving
-              </Button>
-              {downloadUrl && (
-                <a
-                  className="inline-flex items-center text-sm underline"
-                  href={downloadUrl}
-                  download={`chapter-${pendingRecording.chapterId}.${recordingFileExtension(pendingRecording.blob.type)}`}
+      {!photoOnlyView && (
+        <>
+          <div className="flex flex-col items-center gap-6">
+            {/* Mode toggle */}
+            {advancedVisible && !isRecording && (
+              <div className="flex items-center gap-2 p-1.5 rounded-2xl bg-secondary/60 border border-border">
+                <button
+                  onClick={() => {
+                    if (!busyRef.current) setRecordingMode("audio");
+                  }}
+                  disabled={isBusy}
+                  className={`flex items-center gap-2 px-6 py-3 rounded-xl text-base font-semibold transition-all ${
+                    recordingMode === "audio"
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
                 >
-                  Download backup
-                </a>
-              )}
-              <Button
-                variant="outline"
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "Discard this unsaved recording? Download a backup first if you want to keep it."
-                    )
-                  )
-                    discardRecording();
-                }}
+                  <Mic className="w-5 h-5" />
+                  Audio Only
+                </button>
+                <button
+                  onClick={() => {
+                    if (!busyRef.current) setRecordingMode("video");
+                  }}
+                  disabled={isBusy}
+                  className={`flex items-center gap-2 px-6 py-3 rounded-xl text-base font-semibold transition-all ${
+                    recordingMode === "video"
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Camera className="w-5 h-5" />
+                  Video
+                </button>
+              </div>
+            )}
+
+            {/* Timer display */}
+            {isRecording && (
+              <div className="flex items-center gap-3 px-6 py-3 rounded-full bg-destructive/10 border border-destructive/20">
+                <div className="w-3 h-3 rounded-full bg-destructive animate-pulse" />
+                <span className="text-xl font-semibold text-foreground tabular-nums">
+                  {formatDuration(durationSeconds)}
+                </span>
+              </div>
+            )}
+
+            {/* Main recording button — "Press to Start Talking" */}
+            {!isRecording ? (
+              <button
+                onClick={handleStartRecording}
+                disabled={isBusy}
+                className="group flex flex-col items-center gap-3 disabled:opacity-50"
               >
-                Discard recording
+                <div className="flex items-center justify-center w-32 h-32 rounded-full bg-primary shadow-2xl group-hover:shadow-primary/30 group-active:scale-95 transition-all duration-200">
+                  {isUploading || isStarting || isStopping ? (
+                    <Loader2 className="w-12 h-12 text-primary-foreground animate-spin" />
+                  ) : (
+                    <Mic className="w-12 h-12 text-primary-foreground" />
+                  )}
+                </div>
+                <span className="text-xl font-bold text-primary">
+                  {isStarting
+                    ? "Starting microphone..."
+                    : isSaving
+                      ? "Saving recording..."
+                      : isStopping
+                        ? "Finishing recording..."
+                        : "Press to Start Talking"}
+                </span>
+              </button>
+            ) : (
+              <button
+                onClick={handleStopRecording}
+                className="group flex flex-col items-center gap-3"
+              >
+                <div className="flex items-center justify-center w-32 h-32 rounded-full bg-destructive shadow-2xl group-active:scale-95 transition-all duration-200">
+                  <Square
+                    className="w-10 h-10 text-destructive-foreground"
+                    fill="currentColor"
+                  />
+                </div>
+                <span className="text-xl font-bold text-destructive">
+                  Press to Stop
+                </span>
+              </button>
+            )}
+
+            {(isStarting || isRecording) && (
+              <Button
+                variant="ghost"
+                className="min-h-12 text-base"
+                disabled={isDiscarding}
+                onClick={() => void discardRecording()}
+              >
+                {isStarting
+                  ? "Cancel microphone request"
+                  : "Cancel and discard recording"}
               </Button>
-            </div>
-          </div>
-        )}
+            )}
 
-        {/* Error display */}
-        {error && (
-          <div className="max-w-md text-center px-6 py-4 rounded-xl bg-destructive/8 border border-destructive/20">
-            <p className="text-sm text-destructive font-medium">{error}</p>
-          </div>
-        )}
+            {pendingRecording && !isSaving && (
+              <div
+                role="alert"
+                className="max-w-lg rounded-xl border border-destructive/30 p-5 text-center space-y-3"
+              >
+                <p className="font-semibold">
+                  Your recording has not been saved yet.
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  {uploadError ||
+                    "Keep this page open and retry, or download a backup before leaving."}
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  Duration: {formatDuration(pendingRecording.durationSeconds)}
+                </p>
+                {downloadUrl &&
+                  (pendingRecording.mediaType === "video" ? (
+                    <video
+                      src={downloadUrl}
+                      controls
+                      className="w-full rounded-lg"
+                    />
+                  ) : (
+                    <audio src={downloadUrl} controls className="w-full" />
+                  ))}
+                <div className="flex flex-wrap justify-center gap-3">
+                  <Button
+                    disabled={isDiscarding}
+                    className="min-h-12 text-base"
+                    onClick={() => void saveRecording(pendingRecording)}
+                  >
+                    Retry saving
+                  </Button>
+                  {downloadUrl && (
+                    <a
+                      className="inline-flex items-center text-sm underline"
+                      href={downloadUrl}
+                      download={`chapter-${pendingRecording.chapterId}.${recordingFileExtension(pendingRecording.blob.type)}`}
+                    >
+                      Download backup
+                    </a>
+                  )}
+                  <Button
+                    variant="outline"
+                    className="min-h-12 text-base"
+                    disabled={isDiscarding}
+                    onClick={() => void discardRecording()}
+                  >
+                    Discard recording
+                  </Button>
+                </div>
+              </div>
+            )}
 
-        {/* Upload status */}
-        {isSaving && (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="w-4 h-4 animate-spin" />
-            Saving your recording...
+            {/* Error display */}
+            {error && (
+              <div className="max-w-md text-center px-6 py-4 rounded-xl bg-destructive/8 border border-destructive/20">
+                <p className="text-sm text-destructive font-medium">{error}</p>
+              </div>
+            )}
+
+            {/* Upload status */}
+            {isSaving && (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Saving your recording...
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </>
+      )}
 
       {/* ─── Live Speech-to-Text Transcript ─── */}
-      {(isRecording || (speechRecognition.finalTranscript && !isRecording)) &&
+      {advancedVisible &&
+        (isRecording || (speechRecognition.finalTranscript && !isRecording)) &&
         showLiveTranscript && (
           <div className="flex flex-col items-center gap-4 pt-4 border-t border-border/40">
             <div className="flex items-center gap-2">
@@ -781,8 +928,19 @@ export function RecordingPortal({
       {/* ─── Photo Upload ─── */}
       <div className="flex flex-col items-center gap-4 pt-4 border-t border-border/40">
         <h3 className="text-lg font-semibold text-foreground">
-          Add a Photo for This Chapter
+          {simplified ? "Add a Photo" : "Add a Photo for This Chapter"}
         </h3>
+        {isPhotoSaving && (
+          <p role="status" className="text-base flex items-center gap-2">
+            <Loader2 className="w-5 h-5 animate-spin" />
+            Uploading your photo — please keep this page open.
+          </p>
+        )}
+        {savedPhotoChapterId === currentChapter.id && !isPhotoSaving && (
+          <p role="status" className="text-lg font-semibold text-primary">
+            Photo saved to your book.
+          </p>
+        )}
         {currentChapter.photoUrl ? (
           <div className="flex flex-col items-center gap-3">
             <img
@@ -794,6 +952,7 @@ export function RecordingPortal({
               variant="outline"
               onClick={() => photoInputRef.current?.click()}
               disabled={isBusy}
+              className="min-h-12 text-base"
             >
               <Camera className="w-4 h-4 mr-2" />
               Replace Photo
@@ -820,10 +979,12 @@ export function RecordingPortal({
         />
       </div>
 
-      <StoryContextEditor
-        chapter={currentChapter}
-        onUpdated={onChaptersUpdated}
-      />
+      {advancedVisible && (
+        <StoryContextEditor
+          chapter={currentChapter}
+          onUpdated={onChaptersUpdated}
+        />
+      )}
 
       {/* ─── Recording Playback (if completed) ─── */}
       {currentChapter.mediaUrl && !isRecording && (
@@ -848,7 +1009,7 @@ export function RecordingPortal({
               className="w-full max-w-md"
             />
           )}
-          {currentChapter.qrCodeUrl && (
+          {advancedVisible && currentChapter.qrCodeUrl && (
             <div className="flex flex-col items-center gap-2 mt-4">
               <img
                 src={currentChapter.qrCodeUrl}
@@ -864,7 +1025,7 @@ export function RecordingPortal({
       )}
 
       {/* ─── AI Transcript Section ─── */}
-      {currentChapter.mediaUrl && !isRecording && (
+      {advancedVisible && currentChapter.mediaUrl && !isRecording && (
         <div className="flex flex-col items-center gap-4 pt-4 border-t border-border/40">
           <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
             <FileText className="w-5 h-5 text-primary" />
@@ -936,7 +1097,7 @@ export function RecordingPortal({
       )}
 
       {/* ─── AI Chapter Title & Summary Section ─── */}
-      {displayTranscript && !isRecording && (
+      {advancedVisible && displayTranscript && !isRecording && (
         <div className="flex flex-col items-center gap-4 pt-4 border-t border-border/40">
           <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
             <BookOpen className="w-5 h-5 text-primary" />
@@ -1026,7 +1187,7 @@ export function RecordingPortal({
         </div>
       )}
 
-      {displayTranscript && !isRecording && (
+      {advancedVisible && displayTranscript && !isRecording && (
         <FollowUpPrompts chapterId={currentChapter.id} />
       )}
     </div>

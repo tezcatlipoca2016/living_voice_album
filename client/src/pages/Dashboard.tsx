@@ -17,6 +17,12 @@ import { ExportCenter } from "@/components/ExportCenter";
 import { ShareCenter } from "@/components/ShareCenter";
 import { TagManager } from "@/components/TagManager";
 import { AdminAccountDashboard } from "@/components/AdminAccountDashboard";
+import { FamilyRecordingMode } from "@/components/FamilyRecordingMode";
+import { RecordingRecoveryPanel } from "@/components/RecordingRecoveryPanel";
+import {
+  readFamilyModePreference,
+  saveFamilyModePreference,
+} from "@/lib/familyMode";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -83,6 +89,10 @@ export default function Dashboard() {
   const [newProjectTitle, setNewProjectTitle] = useState("");
   const [newProjectRecipient, setNewProjectRecipient] = useState("");
 
+  const [familyMode, setFamilyMode] = useState(true);
+  useEffect(() => {
+    if (user) setFamilyMode(readFamilyModePreference(user.id));
+  }, [user?.id]);
   const utils = trpc.useUtils();
   const [selectedChapterId, setSelectedChapterId] = useState<
     number | undefined
@@ -93,10 +103,20 @@ export default function Dashboard() {
   );
   const [recordingBusy, setRecordingBusy] = useState(false);
   const recordingBusyRef = useRef(false);
+  const captureBusyRef = useRef(false);
+  const recoveryBusyRef = useRef(false);
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
   const creatingEntryRef = useRef(false);
   const handleBusyChange = useCallback((busy: boolean) => {
-    recordingBusyRef.current = busy;
-    setRecordingBusy(busy);
+    captureBusyRef.current = busy;
+    recordingBusyRef.current = busy || recoveryBusyRef.current;
+    setRecordingBusy(recordingBusyRef.current);
+  }, []);
+  const handleRecoveryBusyChange = useCallback((busy: boolean) => {
+    recoveryBusyRef.current = busy;
+    setRecoveryBusy(busy);
+    recordingBusyRef.current = busy || captureBusyRef.current;
+    setRecordingBusy(recordingBusyRef.current);
   }, []);
   const navigateView = useCallback((next: View) => {
     if (recordingBusyRef.current) {
@@ -107,6 +127,21 @@ export default function Dashboard() {
     }
     setView(next);
   }, []);
+  const changeMode = (family: boolean) => {
+    if (recordingBusyRef.current) {
+      toast.info(
+        "Finish saving or discard your recording before switching modes."
+      );
+      return;
+    }
+    setFamilyMode(family);
+    setShowNewEntry(false);
+    if (user && !saveFamilyModePreference(user.id, family)) {
+      toast.info(
+        "Your mode has changed. This browser could not remember your preference for next time."
+      );
+    }
+  };
 
   const projectsQuery = trpc.projects.list.useQuery(undefined, {
     enabled: Boolean(user),
@@ -129,7 +164,7 @@ export default function Dashboard() {
       if (project) {
         setSelectedProjectId(project.id);
         setSelectedChapterId(undefined);
-        setShowNewEntry(true);
+        setShowNewEntry(!familyMode);
         navigateView("record");
       }
     },
@@ -372,6 +407,61 @@ export default function Dashboard() {
             </Dialog>
           </div>
 
+          <Card className="rounded-3xl border-primary/20 bg-primary/5 p-6 md:p-8">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+              <div className="space-y-2">
+                <p className="text-sm font-semibold uppercase tracking-wide text-primary">
+                  Family Recording Mode
+                </p>
+                <h2 className="font-display text-2xl md:text-3xl font-semibold">
+                  More memories. Fewer buttons.
+                </h2>
+                <p className="text-lg text-muted-foreground">
+                  Tell a Story · Add a Photo · Read Our Book
+                </p>
+                <p className="text-base text-muted-foreground">
+                  One question at a time, with big, easy-to-read controls.
+                </p>
+              </div>
+              <div className="flex flex-col gap-3">
+                <Button
+                  size="lg"
+                  className="min-h-14 text-lg rounded-xl whitespace-normal"
+                  disabled={recordingBusy}
+                  onClick={() => {
+                    changeMode(true);
+                    if (selectedProjectId) navigateView("record");
+                    else setShowNewProject(true);
+                  }}
+                >
+                  <Mic className="w-5 h-5 mr-2" />
+                  Open Family Recording Mode
+                </Button>
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="min-h-12 text-base"
+                  disabled={recordingBusy}
+                  onClick={() => {
+                    changeMode(false);
+                    if (selectedProjectId) navigateView("record");
+                  }}
+                >
+                  Open full dashboard
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          <RecordingRecoveryPanel
+            ownerId={user.id}
+            disabled={recordingBusy}
+            onSaved={() => {
+              void utils.chapters.list.invalidate();
+            }}
+            onBusyChange={handleRecoveryBusyChange}
+          />
+
           {projects.length === 0 && (
             <FirstBookGuide onCreateBook={() => setShowNewProject(true)} />
           )}
@@ -414,7 +504,9 @@ export default function Dashboard() {
                     key={project.id}
                     className="p-6 hover:shadow-lg transition-all cursor-pointer group"
                     onClick={() => {
+                      if (recordingBusyRef.current) return;
                       setSelectedProjectId(project.id);
+                      setSelectedChapterId(undefined);
                       navigateView("record");
                     }}
                   >
@@ -501,174 +593,232 @@ export default function Dashboard() {
                 )}
               </div>
             </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <Button
-                size="sm"
-                disabled={
-                  recordingBusy ||
-                  chaptersQuery.isLoading ||
-                  chaptersQuery.isError
-                }
-                onClick={() => setShowNewEntry(true)}
-              >
-                <Plus className="w-4 h-4 mr-2" />
-                Add New Entry
-              </Button>
-              <Button
-                variant={view === "record" ? "default" : "outline"}
-                size="sm"
-                onClick={() => navigateView("record")}
-              >
-                <Mic className="w-4 h-4 mr-2" />
-                Record
-              </Button>
-              <Button
-                variant={(view as string) === "tracker" ? "default" : "outline"}
-                size="sm"
-                onClick={() => navigateView("tracker")}
-              >
-                <LayoutGrid className="w-4 h-4 mr-2" />
-                Status Tracker
-              </Button>
-              <Button
-                variant={(view as string) === "prompts" ? "default" : "outline"}
-                size="sm"
-                onClick={() => navigateView("prompts")}
-              >
-                <MessageCircle className="w-4 h-4 mr-2" />
-                Custom Prompts
-              </Button>
-              <Button
-                variant={(view as string) === "ai" ? "default" : "outline"}
-                size="sm"
-                onClick={() => navigateView("ai")}
-              >
-                <Sparkles className="w-4 h-4 mr-2" />
-                AI Generator
-              </Button>
-              <Button
-                variant={(view as string) === "layout" ? "default" : "outline"}
-                size="sm"
-                onClick={() => navigateView("layout")}
-              >
-                <Layout className="w-4 h-4 mr-2" />
-                Book Layout
-              </Button>
-              <Button
-                variant={(view as string) === "mindmap" ? "default" : "outline"}
-                size="sm"
-                onClick={() => navigateView("mindmap")}
-              >
-                <Brain className="w-4 h-4 mr-2" />
-                Mind Map
-              </Button>
-              <Button
-                variant={(view as string) === "memory" ? "default" : "outline"}
-                size="sm"
-                onClick={() => navigateView("memory")}
-              >
-                <Cloud className="w-4 h-4 mr-2" />
-                Memory Lane
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => navigateView("people")}
-              >
-                <Tags className="w-4 h-4 mr-2" />
-                People Tags
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => navigateView("timeline")}
-              >
-                <CalendarDays className="w-4 h-4 mr-2" />
-                Timeline
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => navigateView("production")}
-              >
-                <FileHeart className="w-4 h-4 mr-2" />
-                Produce Book
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => navigateView("collaborate")}
-              >
-                <UsersRound className="w-4 h-4 mr-2" />
-                Collaborate
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => navigateView("reliability")}
-              >
-                <ShieldCheck className="w-4 h-4 mr-2" />
-                Trust Center
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => navigateView("sharing")}
-              >
-                <Share2 className="w-4 h-4 mr-2" />
-                Share
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => navigateView("export")}
-              >
-                <Download className="w-4 h-4 mr-2" />
-                Export
-              </Button>
-            </div>
+            <Button
+              variant="outline"
+              size="lg"
+              className="min-h-12 text-base"
+              disabled={recordingBusy}
+              onClick={() => changeMode(!familyMode)}
+            >
+              {familyMode
+                ? "More options — full dashboard"
+                : "Family Recording Mode"}
+            </Button>
+            {!familyMode && (
+              <>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Button
+                    size="sm"
+                    disabled={
+                      recordingBusy ||
+                      chaptersQuery.isLoading ||
+                      chaptersQuery.isError
+                    }
+                    onClick={() => setShowNewEntry(true)}
+                  >
+                    <Plus className="w-4 h-4 mr-2" />
+                    Add New Entry
+                  </Button>
+                  <Button
+                    variant={view === "record" ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => navigateView("record")}
+                  >
+                    <Mic className="w-4 h-4 mr-2" />
+                    Record
+                  </Button>
+                  <Button
+                    variant={
+                      (view as string) === "tracker" ? "default" : "outline"
+                    }
+                    size="sm"
+                    onClick={() => navigateView("tracker")}
+                  >
+                    <LayoutGrid className="w-4 h-4 mr-2" />
+                    Status Tracker
+                  </Button>
+                  <Button
+                    variant={
+                      (view as string) === "prompts" ? "default" : "outline"
+                    }
+                    size="sm"
+                    onClick={() => navigateView("prompts")}
+                  >
+                    <MessageCircle className="w-4 h-4 mr-2" />
+                    Custom Prompts
+                  </Button>
+                  <Button
+                    variant={(view as string) === "ai" ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => navigateView("ai")}
+                  >
+                    <Sparkles className="w-4 h-4 mr-2" />
+                    AI Generator
+                  </Button>
+                  <Button
+                    variant={
+                      (view as string) === "layout" ? "default" : "outline"
+                    }
+                    size="sm"
+                    onClick={() => navigateView("layout")}
+                  >
+                    <Layout className="w-4 h-4 mr-2" />
+                    Book Layout
+                  </Button>
+                  <Button
+                    variant={
+                      (view as string) === "mindmap" ? "default" : "outline"
+                    }
+                    size="sm"
+                    onClick={() => navigateView("mindmap")}
+                  >
+                    <Brain className="w-4 h-4 mr-2" />
+                    Mind Map
+                  </Button>
+                  <Button
+                    variant={
+                      (view as string) === "memory" ? "default" : "outline"
+                    }
+                    size="sm"
+                    onClick={() => navigateView("memory")}
+                  >
+                    <Cloud className="w-4 h-4 mr-2" />
+                    Memory Lane
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigateView("people")}
+                  >
+                    <Tags className="w-4 h-4 mr-2" />
+                    People Tags
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigateView("timeline")}
+                  >
+                    <CalendarDays className="w-4 h-4 mr-2" />
+                    Timeline
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigateView("production")}
+                  >
+                    <FileHeart className="w-4 h-4 mr-2" />
+                    Produce Book
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigateView("collaborate")}
+                  >
+                    <UsersRound className="w-4 h-4 mr-2" />
+                    Collaborate
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigateView("reliability")}
+                  >
+                    <ShieldCheck className="w-4 h-4 mr-2" />
+                    Trust Center
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigateView("sharing")}
+                  >
+                    <Share2 className="w-4 h-4 mr-2" />
+                    Share
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigateView("export")}
+                  >
+                    <Download className="w-4 h-4 mr-2" />
+                    Export
+                  </Button>
+                </div>
+              </>
+            )}
           </div>
 
-          {/* Recording Portal */}
-          {chaptersQuery.isLoading ? (
-            <Card className="p-12 text-center">
-              <p className="text-muted-foreground">
-                Loading your story entries...
-              </p>
-            </Card>
-          ) : chaptersQuery.isError ? (
-            <Card className="p-12 text-center space-y-4">
-              <p role="alert" className="text-destructive">
-                Could not load entries: {chaptersQuery.error.message}
-              </p>
-              <Button variant="outline" onClick={() => chaptersQuery.refetch()}>
-                Try Again
-              </Button>
-            </Card>
-          ) : chapters.length > 0 ? (
-            <RecordingPortal
+          <RecordingRecoveryPanel
+            ownerId={user.id}
+            projectId={selectedProjectId}
+            onSaved={refreshChapters}
+            disabled={recordingBusy}
+            onBusyChange={handleRecoveryBusyChange}
+          />
+          {familyMode && selectedProject ? (
+            <FamilyRecordingMode
               key={selectedProjectId}
-              projectId={selectedProjectId}
+              project={selectedProject}
               chapters={chapters}
+              loading={chaptersQuery.isLoading}
+              error={
+                chaptersQuery.isError ? chaptersQuery.error.message : undefined
+              }
               initialChapterId={selectedChapterId}
-              onBusyChange={handleBusyChange}
+              prompts={allPrompts}
               onChaptersUpdated={refreshChapters}
+              onBusyChange={handleBusyChange}
+              disabled={recoveryBusy}
+              onRetry={() => {
+                void chaptersQuery.refetch();
+              }}
             />
           ) : (
-            <Card className="p-12 text-center space-y-4">
-              <Mic className="w-10 h-10 text-primary/50 mx-auto" />
-              <h2 className="font-display text-2xl font-semibold">
-                Every family story starts with one memory.
-              </h2>
-              <p className="text-muted-foreground max-w-lg mx-auto">
-                Add a story entry, choose a question, then record audio or
-                video. Nothing records until you press the start button.
-              </p>
-              <Button size="lg" onClick={() => setShowNewEntry(true)}>
-                <Plus className="w-5 h-5 mr-2" />
-                Add Your First Story
-              </Button>
-            </Card>
+            <>
+              {/* Recording Portal */}
+              {chaptersQuery.isLoading ? (
+                <Card className="p-12 text-center">
+                  <p className="text-muted-foreground">
+                    Loading your story entries...
+                  </p>
+                </Card>
+              ) : chaptersQuery.isError ? (
+                <Card className="p-12 text-center space-y-4">
+                  <p role="alert" className="text-destructive">
+                    Could not load entries: {chaptersQuery.error.message}
+                  </p>
+                  <Button
+                    variant="outline"
+                    onClick={() => chaptersQuery.refetch()}
+                  >
+                    Try Again
+                  </Button>
+                </Card>
+              ) : chapters.length > 0 ? (
+                <RecordingPortal
+                  key={selectedProjectId}
+                  projectId={selectedProjectId}
+                  chapters={chapters}
+                  initialChapterId={selectedChapterId}
+                  onBusyChange={handleBusyChange}
+                  disabled={recoveryBusy}
+                  onChaptersUpdated={refreshChapters}
+                />
+              ) : (
+                <Card className="p-12 text-center space-y-4">
+                  <Mic className="w-10 h-10 text-primary/50 mx-auto" />
+                  <h2 className="font-display text-2xl font-semibold">
+                    Every family story starts with one memory.
+                  </h2>
+                  <p className="text-muted-foreground max-w-lg mx-auto">
+                    Add a story entry, choose a question, then record audio or
+                    video. Nothing records until you press the start button.
+                  </p>
+                  <Button size="lg" onClick={() => setShowNewEntry(true)}>
+                    <Plus className="w-5 h-5 mr-2" />
+                    Add Your First Story
+                  </Button>
+                </Card>
+              )}
+            </>
           )}
           <Dialog
             open={showNewEntry}

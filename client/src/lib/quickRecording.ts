@@ -53,6 +53,7 @@ interface QuickRecordingServices {
     durationSeconds: number;
   }) => Promise<unknown>;
   encode?: (blob: Blob) => Promise<string>;
+  onChapterReady?: (chapterId: number) => Promise<void>;
 }
 
 /** Mutates only the retry target/success marker; retains the original Blob on failure. */
@@ -75,6 +76,7 @@ export async function saveQuickRecording(
       throw new Error("Could not create a story entry. Please try again.");
     draft.chapterId = chapter.id;
   }
+  await services.onChapterReady?.(draft.chapterId);
   await services.uploadRecording({
     chapterId: draft.chapterId,
     mediaData,

@@ -159,3 +159,27 @@
 - The preview server initially served an older router and the database lacked newer release fields. Restarted the managed server, applied only missing additive schema changes, verified all 19 application tables/columns, and recorded reviewed existing migrations. No family records were deleted or truncated.
 - Physical microphone, camera, Safari hardware, and browser speech-recognition permission behavior require real-device testing. Synthetic browser audio was used for upload tests; live browser speech recognition reported a permission denial independently of successful synthetic capture.
 - Unsaved recordings are retained in the current tab, not durable across forced close/crash; a downloadable backup is offered. The public domains have not been republished with this repair by preview/checkpoint creation alone.
+
+## Phase 17: Recoverable drafts and Family Recording Mode
+
+- [x] Journal recording chunks to account-scoped IndexedDB with explicit local-storage failure warnings
+- [x] Recover interrupted/stopped recordings after reload, with preview/download/save/discard controls
+- [x] Keep backups until confirmed server save; retain a stable chapter target through recovery/retry
+- [x] Protect main portal and Memory Lane recordings without changing existing free email access
+- [x] Add Family Recording Mode with Tell a Story, Add a Photo, and Read Our Book
+- [x] Keep advanced tools available while making the family flow large, focused, and mobile-friendly
+- [x] Add persistence, ownership, lifecycle, recovery, and family-flow regression tests
+- [x] Browser-test reload recovery, upload retry, family-mode actions, and clear saved states
+- [x] Run tests, TypeScript/build checks, and save the verified checkpoint
+
+### Upgrade validation — December 5, 2026
+
+The combined release passes **240 tests across 17 files**, TypeScript, production build, and whitespace checks. New tests include actual IndexedDB transactions, chunk reconstruction, account/project isolation, real hook lifecycle behavior, cancellation/unmount and late-event races, stable chapter targeting, explicit replacement consent, saved-only cleanup, storage failure handling, family question preparation, and server-rendered simplified/full UI states. The existing large-bundle warning remains; no database migration, new billing, or authentication changes were introduced.
+
+Browser testing used only the isolated synthetic QA account and project 180001. A Family Mode recording was interrupted without stopping, then recovered from IndexedDB on dashboard reload with 21 seconds available. Recovered audio played successfully. One forced recovery-upload outage retained preview/download/save controls; the second attempt saved to original chapter **360004**, without another chapter or allowance charge. Both requests had the same chapter ID, and local chunks were removed only after confirmed server save.
+
+Memory Lane was independently tested with an 11-second synthetic recording. Its forced upload failure retained playable audio and a ready local draft; inspection verified the newly created chapter **360005** was checkpointed into local metadata before the first upload. Retry reused that chapter, showed Saved to your book, removed the backup bytes, and raised usage once to 5 of 10 (four recordings plus the original written memory). All microphone/network test overrides were restored and no active capture was left running.
+
+Family Mode's Add a Photo uploaded a clearly marked synthetic PNG to existing chapter 360001, without creating a new entry. Read Our Book opened the real flipbook and turned from the cover to a saved story containing that photo, transcript, and QR. Full dashboard access and existing editing tools remain available. The mode preference is account-scoped; only preference metadata, never recording media, uses localStorage.
+
+This phase supersedes Phase 16's tab-only recovery limitation. Local recovery is still best-effort: cleared/evicted browser storage, shared-device access, device loss, the last browser-unemitted chunk, and unfinished media containers can prevent complete playback/recovery. Active-journal coordination is same-page, not a cross-tab recording lease. Physical microphone/camera, Safari hardware, and real speech-recognition permission behavior still need device testing. The verified checkpoint is distinct from publishing the public domains.

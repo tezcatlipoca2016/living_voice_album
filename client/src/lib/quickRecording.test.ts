@@ -118,6 +118,35 @@ describe("durable Memory Lane recordings", () => {
     ).toBe(20);
   });
 
+  it("checkpoints the retry target before uploading", async () => {
+    const recording = draft();
+    const api = {
+      ...services(),
+      onChapterReady: vi.fn().mockResolvedValue(undefined),
+    };
+    await saveQuickRecording(recording, api);
+    expect(api.onChapterReady).toHaveBeenCalledWith(42);
+    expect(api.onChapterReady.mock.invocationCallOrder[0]).toBeLessThan(
+      api.uploadRecording.mock.invocationCallOrder[0]
+    );
+  });
+
+  it("retains the chapter when the pre-upload checkpoint fails", async () => {
+    const recording = draft();
+    const api = {
+      ...services(),
+      onChapterReady: vi.fn().mockRejectedValueOnce(new Error("storage full")),
+    };
+    await expect(saveQuickRecording(recording, api)).rejects.toThrow(
+      "storage full"
+    );
+    expect(recording.chapterId).toBe(42);
+    expect(api.uploadRecording).not.toHaveBeenCalled();
+    api.onChapterReady.mockResolvedValue(undefined);
+    await saveQuickRecording(recording, api);
+    expect(api.createChapter).toHaveBeenCalledOnce();
+  });
+
   it("surfaces FileReader failure instead of announcing a save", async () => {
     class BrokenReader {
       onerror: (() => void) | null = null;
