@@ -84,6 +84,8 @@ export function useSpeechRecognition(
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const onFinalRef = useRef(onFinalResult);
   const shouldRestartRef = useRef(false);
+  const acceptResultsRef = useRef(false);
+  const transcriptRef = useRef("");
 
   useEffect(() => {
     onFinalRef.current = onFinalResult;
@@ -101,11 +103,20 @@ export function useSpeechRecognition(
     recognition.maxAlternatives = 1;
 
     recognition.onstart = () => {
+      if (!shouldRestartRef.current) {
+        try {
+          recognition.abort();
+        } catch {
+          /* Already stopped. */
+        }
+        return;
+      }
       setIsListening(true);
       setError(null);
     };
 
     recognition.onresult = (event: SpeechRecognitionEvent) => {
+      if (!acceptResultsRef.current) return;
       let interim = "";
       let final = "";
 
@@ -120,11 +131,10 @@ export function useSpeechRecognition(
       }
 
       if (final) {
-        setFinalTranscript(prev => {
-          const updated = prev + final;
-          onFinalRef.current?.(updated);
-          return updated;
-        });
+        transcriptRef.current += final;
+        setFinalTranscript(transcriptRef.current);
+        // Never perform network/callback side effects inside a React state updater.
+        onFinalRef.current?.(transcriptRef.current);
       }
       setInterimTranscript(interim);
     };
@@ -134,12 +144,18 @@ export function useSpeechRecognition(
         // These are benign — recognition will auto-restart
         return;
       }
-      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        setError("Microphone access denied. Please allow microphone permissions.");
+      if (
+        event.error === "not-allowed" ||
+        event.error === "service-not-allowed"
+      ) {
+        setError(
+          "Microphone access denied. Please allow microphone permissions."
+        );
         shouldRestartRef.current = false;
         return;
       }
       setError(`Speech recognition error: ${event.error}`);
+      shouldRestartRef.current = false;
     };
 
     recognition.onend = () => {
@@ -150,7 +166,10 @@ export function useSpeechRecognition(
         try {
           recognition.start();
         } catch {
-          // Will retry on next tick
+          shouldRestartRef.current = false;
+          setError(
+            "Live transcription stopped. Your audio recording is unaffected."
+          );
         }
       }
     };
@@ -159,7 +178,16 @@ export function useSpeechRecognition(
 
     return () => {
       shouldRestartRef.current = false;
-      recognition.abort();
+      acceptResultsRef.current = false;
+      recognition.onstart = null;
+      recognition.onresult = null;
+      recognition.onerror = null;
+      recognition.onend = null;
+      try {
+        recognition.abort();
+      } catch {
+        /* Browser may already have released it. */
+      }
       recognitionRef.current = null;
     };
   }, [lang]);
@@ -170,11 +198,16 @@ export function useSpeechRecognition(
       setError("Speech recognition is not supported in this browser.");
       return;
     }
+    if (shouldRestartRef.current) return;
     shouldRestartRef.current = true;
+    acceptResultsRef.current = true;
     try {
       recognition.start();
     } catch {
-      // Already started — ignore
+      shouldRestartRef.current = false;
+      setError(
+        "Live transcription could not start. Your audio recording is unaffected."
+      );
     }
   }, []);
 
@@ -191,9 +224,23 @@ export function useSpeechRecognition(
   }, []);
 
   const reset = useCallback(() => {
+    shouldRestartRef.current = false;
+    acceptResultsRef.current = false;
+    transcriptRef.current = "";
+    try {
+      recognitionRef.current?.abort();
+    } catch {
+      /* Already stopped. */
+    }
+    setIsListening(false);
     setFinalTranscript("");
     setInterimTranscript("");
     setError(null);
+  }, []);
+
+  const updateFinalTranscript = useCallback((text: string) => {
+    transcriptRef.current = text;
+    setFinalTranscript(text);
   }, []);
 
   return {
@@ -205,6 +252,6 @@ export function useSpeechRecognition(
     start,
     stop,
     reset,
-    setFinalTranscript,
+    setFinalTranscript: updateFinalTranscript,
   };
 }

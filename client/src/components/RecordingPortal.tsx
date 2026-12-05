@@ -1,9 +1,8 @@
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import {
   Mic,
-  MicOff,
   Square,
   ChevronLeft,
   ChevronRight,
@@ -21,6 +20,12 @@ import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import { StoryContextEditor } from "@/components/StoryContextEditor";
 import { FollowUpPrompts } from "@/components/FollowUpPrompts";
 import { toast } from "sonner";
+import {
+  recordingBlobToBase64,
+  recordingFileExtension,
+  uploadCapturedRecording,
+  type PendingRecording,
+} from "@/lib/recordingUpload";
 
 interface Chapter {
   id: number;
@@ -46,196 +51,362 @@ interface RecordingPortalProps {
   projectId: number;
   chapters: Chapter[];
   onChaptersUpdated: () => void;
+  initialChapterId?: number;
+  onBusyChange?: (busy: boolean) => void;
 }
 
 export function RecordingPortal({
-  projectId,
   chapters,
   onChaptersUpdated,
+  initialChapterId,
+  onBusyChange,
 }: RecordingPortalProps) {
-  const [currentIdx, setCurrentIdx] = useState(0);
-  const [recordingMode, setRecordingMode] = useState<"audio" | "video">("audio");
-  const [showVideoPreview, setShowVideoPreview] = useState(false);
+  const utils = trpc.useUtils();
+  const [selectedChapterId, setSelectedChapterId] = useState<
+    number | undefined
+  >(initialChapterId);
+  const [recordingMode, setRecordingMode] = useState<"audio" | "video">(
+    "audio"
+  );
   const [showLiveTranscript, setShowLiveTranscript] = useState(true);
   const [savedLiveTranscript, setSavedLiveTranscript] = useState(false);
-
+  const [pendingRecording, setPendingRecording] =
+    useState<PendingRecording | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isPhotoSaving, setIsPhotoSaving] = useState(false);
+  const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
+  const captureTargetRef = useRef<{
+    chapterId: number;
+    mediaType: "audio" | "video";
+  } | null>(null);
+  const pendingRef = useRef<PendingRecording | null>(null);
+  const startLockRef = useRef(false);
+  const uploadLockRef = useRef(false);
+  const photoLockRef = useRef(false);
+  const mountedRef = useRef(true);
+  const busyCallbackRef = useRef(onBusyChange);
+  const updatedCallbackRef = useRef(onChaptersUpdated);
+  busyCallbackRef.current = onBusyChange;
+  updatedCallbackRef.current = onChaptersUpdated;
   const videoRef = useRef<HTMLVideoElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const currentIdx = Math.max(
+    0,
+    chapters.findIndex(chapter => chapter.id === selectedChapterId)
+  );
+  const currentChapter = chapters[currentIdx];
 
-  const uploadRecordingMutation = trpc.chapters.uploadRecording.useMutation({
-    onSuccess: () => {
-      toast.success("Recording saved! Transcribing your story...");
-      onChaptersUpdated();
-    },
-    onError: (err) => {
-      toast.error("Failed to save recording: " + err.message);
-    },
-  });
-
+  // Live speech is a local draft, never an automatic write to a mutable chapter.
+  const speechRecognition = useSpeechRecognition();
+  const uploadRecordingMutation = trpc.chapters.uploadRecording.useMutation();
+  const updatePhotoMutation = trpc.chapters.updatePhoto.useMutation();
   const saveTranscriptMutation = trpc.chapters.saveTranscript.useMutation({
     onSuccess: () => {
       toast.success("Live transcript saved to the book!");
       setSavedLiveTranscript(true);
-      onChaptersUpdated();
+      updatedCallbackRef.current();
     },
-    onError: (err) => {
-      toast.error("Failed to save transcript: " + err.message);
-    },
+    onError: err =>
+      toast.error(
+        "Recording is saved, but the transcript could not be saved: " +
+          err.message
+      ),
   });
-
-  // Live speech recognition for real-time transcription
-  const speechRecognition = useSpeechRecognition({
-    onFinalResult: (text) => {
-      // Auto-save the transcript as it builds up
-      if (currentChapter && text.trim().length > 10) {
-        saveTranscriptMutation.mutate({
-          chapterId: currentChapter.id,
-          transcript: text,
-        });
-      }
-    },
-  });
-
   const transcribeMutation = trpc.chapters.transcribe.useMutation({
     onSuccess: () => {
       toast.success("Transcript generated successfully!");
-      onChaptersUpdated();
+      updatedCallbackRef.current();
     },
-    onError: (err) => {
-      toast.error("Transcription failed: " + err.message);
-    },
+    onError: err =>
+      toast.error(
+        "Your recording is still saved. Transcription failed; you can try again: " +
+          err.message
+      ),
   });
-
-  const generateTitleSummaryMutation = trpc.chapters.generateTitleSummary.useMutation({
-    onSuccess: () => {
-      toast.success("Chapter title and summary generated!");
-      onChaptersUpdated();
-    },
-    onError: (err) => {
-      toast.error("AI generation failed: " + err.message);
-    },
-  });
-
-  const updatePhotoMutation = trpc.chapters.updatePhoto.useMutation({
-    onSuccess: () => {
-      toast.success("Photo uploaded successfully!");
-      onChaptersUpdated();
-    },
-    onError: (err) => {
-      toast.error("Failed to upload photo: " + err.message);
-    },
-  });
-
-  const { state, error, durationSeconds, startRecording, stopRecording, stream } =
-    useMediaRecorder({
-      mediaType: recordingMode,
-      onRecordingComplete: (blob, duration) => {
-        handleUploadRecording(blob, duration);
+  const generateTitleSummaryMutation =
+    trpc.chapters.generateTitleSummary.useMutation({
+      onSuccess: () => {
+        toast.success("Chapter title and summary generated!");
+        updatedCallbackRef.current();
       },
+      onError: err => toast.error("AI generation failed: " + err.message),
     });
 
-  const currentChapter = chapters[currentIdx];
-
-  // Start/stop live speech recognition alongside recording
-  const handleStartRecording = useCallback(() => {
-    speechRecognition.reset();
-    setSavedLiveTranscript(false);
-    startRecording();
-    if (speechRecognition.isSupported) {
-      speechRecognition.start();
+  const saveRecording = async (recording: PendingRecording) => {
+    if (uploadLockRef.current) return;
+    uploadLockRef.current = true;
+    setIsSaving(true);
+    setUploadError(null);
+    let result: Awaited<ReturnType<typeof uploadRecordingMutation.mutateAsync>>;
+    try {
+      result = await uploadCapturedRecording(recording, input =>
+        uploadRecordingMutation.mutateAsync(input)
+      );
+    } catch (error) {
+      if (mountedRef.current) {
+        const message =
+          error instanceof Error ? error.message : "Please try again.";
+        setUploadError(message);
+        toast.error(
+          "Recording not saved. Your capture is kept here for retry or download: " +
+            message
+        );
+      }
+      return;
+    } finally {
+      uploadLockRef.current = false;
+      if (mountedRef.current) setIsSaving(false);
     }
-  }, [startRecording, speechRecognition]);
-
-  const handleStopRecording = useCallback(() => {
-    stopRecording();
-    if (speechRecognition.isListening) {
-      speechRecognition.stop();
+    if (!mountedRef.current) return;
+    pendingRef.current = null;
+    setPendingRecording(null);
+    toast.success("Recording saved!");
+    if (result.transcriptionStatus === "failed") {
+      toast.warning(
+        "Your recording is saved, but its transcript is unavailable. Use Generate Transcript below to retry."
+      );
     }
-    // Save final live transcript if we have one
-    if (currentChapter && speechRecognition.finalTranscript.trim().length > 10) {
-      saveTranscriptMutation.mutate({
-        chapterId: currentChapter.id,
-        transcript: speechRecognition.finalTranscript,
-      });
+    if (result.qrCodeStatus === "failed") {
+      toast.warning(
+        "Your recording is saved, but its QR code could not be generated. Playback is still available."
+      );
     }
-  }, [stopRecording, speechRecognition, currentChapter, saveTranscriptMutation]);
-
-  // Attach stream to video preview
-  useEffect(() => {
-    if (videoRef.current && stream && recordingMode === "video") {
-      videoRef.current.srcObject = stream;
-    }
-  }, [stream, recordingMode]);
-
-  const handleUploadRecording = useCallback(
-    async (blob: Blob, duration: number) => {
-      if (!currentChapter) return;
-
-      // Convert blob to base64
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const base64Data = (reader.result as string).split(",")[1];
-        const contentType =
-          recordingMode === "video" ? "video/webm" : "audio/webm";
-
-        uploadRecordingMutation.mutate({
-          chapterId: currentChapter.id,
-          mediaData: base64Data,
-          mediaType: recordingMode,
-          contentType,
-          durationSeconds: duration,
-        });
-      };
-      reader.readAsDataURL(blob);
-    },
-    [currentChapter, recordingMode, uploadRecordingMutation],
-  );
-
-  const handlePhotoUpload = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (!file || !currentChapter) return;
-
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const base64Data = (reader.result as string).split(",")[1];
-        const contentType = file.type || "image/jpeg";
-
-        updatePhotoMutation.mutate({
-          chapterId: currentChapter.id,
-          photoData: base64Data,
-          contentType,
-        });
-      };
-      reader.readAsDataURL(file);
-    },
-    [currentChapter, updatePhotoMutation],
-  );
-
-  const goPrev = () => {
-    if (currentIdx > 0) setCurrentIdx(currentIdx - 1);
+    // The server already attempts audio transcription. Never upload/transcribe twice here.
+    updatedCallbackRef.current();
+    void utils.auth.trialStatus.invalidate();
+    void utils.wordCloud.get.invalidate({ projectId: result.projectId });
   };
 
+  const {
+    state,
+    error,
+    durationSeconds,
+    startRecording,
+    stopRecording,
+    resetRecording,
+    stream,
+  } = useMediaRecorder({
+    mediaType: recordingMode,
+    onRecordingComplete: async (blob, duration) => {
+      // useMediaRecorder captures this closure at start, even if chapter props later reorder.
+      if (!currentChapter || !mountedRef.current) return;
+      const target = { chapterId: currentChapter.id, mediaType: recordingMode };
+      speechRecognition.stop();
+      const recording: PendingRecording = {
+        ...target,
+        blob,
+        durationSeconds: duration,
+      };
+      pendingRef.current = recording;
+      setPendingRecording(recording);
+      await saveRecording(recording);
+    },
+  });
+
+  const isRecording = state === "recording";
+  const isStarting = state === "starting";
+  const isStopping = state === "stopping";
+  const isUploading = isSaving || isPhotoSaving;
+  const latestUpload =
+    uploadRecordingMutation.data?.id === currentChapter?.id
+      ? uploadRecordingMutation.data
+      : undefined;
+  const displayTranscript =
+    currentChapter?.transcript ||
+    (latestUpload?.transcriptionStatus === "complete"
+      ? latestUpload.transcript
+      : null);
+  const displayTranscriptLanguage =
+    currentChapter?.transcriptLanguage || latestUpload?.transcriptLanguage;
+  // A failed upload is still unsaved work: keep navigation and parent unmount locked.
+  const isBusy =
+    isStarting ||
+    isRecording ||
+    isStopping ||
+    isUploading ||
+    pendingRecording !== null ||
+    saveTranscriptMutation.isPending ||
+    transcribeMutation.isPending ||
+    generateTitleSummaryMutation.isPending;
+  const busyRef = useRef(isBusy);
+  busyRef.current = isBusy;
+
+  useEffect(() => {
+    busyCallbackRef.current?.(isBusy);
+  }, [isBusy]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      busyCallbackRef.current?.(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (initialChapterId !== undefined && !busyRef.current)
+      setSelectedChapterId(initialChapterId);
+    // A requested chapter change cannot interrupt a capture.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialChapterId]);
+
+  useEffect(() => {
+    if (busyRef.current) return;
+    speechRecognition.reset();
+    setSavedLiveTranscript(false);
+    setShowLiveTranscript(true);
+    captureTargetRef.current = null;
+    // Only chapter identity changes clear the local draft; capture is pinned separately.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentChapter?.id]);
+
+  useEffect(() => {
+    if (!pendingRecording) {
+      setDownloadUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(pendingRecording.blob);
+    setDownloadUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [pendingRecording]);
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.srcObject = stream;
+    return () => {
+      if (videoRef.current) videoRef.current.srcObject = null;
+    };
+  }, [stream]);
+
+  useEffect(() => {
+    if (state === "error" || state === "idle" || state === "stopped")
+      speechRecognition.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
+
+  useEffect(() => {
+    if (!isBusy) return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
+  }, [isBusy]);
+
+  const handleStartRecording = async () => {
+    if (
+      !currentChapter ||
+      busyRef.current ||
+      startLockRef.current ||
+      pendingRef.current ||
+      photoLockRef.current
+    )
+      return;
+    startLockRef.current = true;
+    busyRef.current = true;
+    busyCallbackRef.current?.(true);
+    setSelectedChapterId(currentChapter.id);
+    const target = { chapterId: currentChapter.id, mediaType: recordingMode };
+    captureTargetRef.current = target;
+    speechRecognition.stop();
+    speechRecognition.reset();
+    setSavedLiveTranscript(false);
+    setShowLiveTranscript(true);
+    setUploadError(null);
+    try {
+      const started = await startRecording();
+      if (!mountedRef.current || captureTargetRef.current !== target) return;
+      if (started && speechRecognition.isSupported) {
+        speechRecognition.start();
+      } else if (!started) {
+        startLockRef.current = false;
+        captureTargetRef.current = null;
+        busyCallbackRef.current?.(false);
+      }
+    } finally {
+      if (captureTargetRef.current === target) startLockRef.current = false;
+    }
+  };
+
+  const handleStopRecording = () => {
+    speechRecognition.stop();
+    stopRecording();
+  };
+
+  const discardRecording = () => {
+    if (uploadLockRef.current) return;
+    captureTargetRef.current = null;
+    pendingRef.current = null;
+    startLockRef.current = false;
+    speechRecognition.stop();
+    speechRecognition.reset();
+    resetRecording();
+    setPendingRecording(null);
+    setUploadError(null);
+    setSavedLiveTranscript(false);
+  };
+
+  const handlePhotoUpload = async (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !currentChapter || busyRef.current || photoLockRef.current)
+      return;
+    const chapterId = currentChapter.id;
+    photoLockRef.current = true;
+    busyRef.current = true;
+    busyCallbackRef.current?.(true);
+    setIsPhotoSaving(true);
+    try {
+      const photoData = await recordingBlobToBase64(file);
+      await updatePhotoMutation.mutateAsync({
+        chapterId,
+        photoData,
+        contentType: file.type || "image/jpeg",
+      });
+      toast.success("Photo uploaded successfully!");
+      updatedCallbackRef.current();
+    } catch (error) {
+      toast.error(
+        "Failed to upload photo: " +
+          (error instanceof Error ? error.message : "Please try again.")
+      );
+    } finally {
+      photoLockRef.current = false;
+      if (mountedRef.current) setIsPhotoSaving(false);
+    }
+  };
+
+  const selectChapter = (index: number) => {
+    if (
+      busyRef.current ||
+      startLockRef.current ||
+      photoLockRef.current ||
+      pendingRef.current
+    )
+      return;
+    setSelectedChapterId(chapters[index]?.id);
+  };
+  const goPrev = () => {
+    if (currentIdx > 0) selectChapter(currentIdx - 1);
+  };
   const goNext = () => {
-    if (currentIdx < chapters.length - 1) setCurrentIdx(currentIdx + 1);
+    if (currentIdx < chapters.length - 1) selectChapter(currentIdx + 1);
   };
 
   if (!currentChapter) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-center">
         <AlertCircle className="w-12 h-12 text-muted-foreground mb-4" />
-        <p className="text-xl text-foreground font-medium">
-          No chapters yet
-        </p>
+        <p className="text-xl text-foreground font-medium">No chapters yet</p>
         <p className="text-muted-foreground mt-2">
           Chapters will appear here once your project is set up.
         </p>
       </div>
     );
   }
-
-  const isRecording = state === "recording";
-  const isUploading = uploadRecordingMutation.isPending || updatePhotoMutation.isPending;
 
   return (
     <div className="flex flex-col gap-8">
@@ -253,7 +424,7 @@ export function RecordingPortal({
         <div className="flex items-center gap-4 mb-6">
           <button
             onClick={goPrev}
-            disabled={currentIdx === 0}
+            disabled={isBusy || currentIdx === 0}
             className="flex items-center justify-center w-12 h-12 rounded-full border-2 border-border hover:border-primary hover:bg-primary/5 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
             aria-label="Previous prompt"
           >
@@ -265,13 +436,14 @@ export function RecordingPortal({
             {chapters.map((ch, i) => (
               <button
                 key={ch.id}
-                onClick={() => setCurrentIdx(i)}
+                onClick={() => selectChapter(i)}
+                disabled={isBusy}
                 className={`h-2.5 rounded-full transition-all ${
                   i === currentIdx
                     ? "w-8 bg-primary"
                     : ch.status === "complete"
-                    ? "w-2.5 bg-primary/40"
-                    : "w-2.5 bg-border"
+                      ? "w-2.5 bg-primary/40"
+                      : "w-2.5 bg-border"
                 }`}
                 aria-label={`Go to chapter ${i + 1}`}
               />
@@ -280,7 +452,7 @@ export function RecordingPortal({
 
           <button
             onClick={goNext}
-            disabled={currentIdx === chapters.length - 1}
+            disabled={isBusy || currentIdx === chapters.length - 1}
             className="flex items-center justify-center w-12 h-12 rounded-full border-2 border-border hover:border-primary hover:bg-primary/5 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
             aria-label="Next prompt"
           >
@@ -310,7 +482,9 @@ export function RecordingPortal({
               ) : (
                 <AlertCircle className="w-5 h-5 text-muted-foreground/50" />
               )}
-              <span className={`text-sm font-medium ${currentChapter.photoUrl ? "text-primary" : "text-muted-foreground"}`}>
+              <span
+                className={`text-sm font-medium ${currentChapter.photoUrl ? "text-primary" : "text-muted-foreground"}`}
+              >
                 Photo
               </span>
             </div>
@@ -320,7 +494,9 @@ export function RecordingPortal({
               ) : (
                 <AlertCircle className="w-5 h-5 text-muted-foreground/50" />
               )}
-              <span className={`text-sm font-medium ${currentChapter.mediaUrl ? "text-primary" : "text-muted-foreground"}`}>
+              <span
+                className={`text-sm font-medium ${currentChapter.mediaUrl ? "text-primary" : "text-muted-foreground"}`}
+              >
                 Recording
               </span>
             </div>
@@ -329,7 +505,7 @@ export function RecordingPortal({
       </div>
 
       {/* ─── Video Preview (only when recording video) ─── */}
-      {recordingMode === "video" && (isRecording || showVideoPreview) && (
+      {recordingMode === "video" && isRecording && (
         <div className="flex justify-center">
           <video
             ref={videoRef}
@@ -347,7 +523,10 @@ export function RecordingPortal({
         {!isRecording && (
           <div className="flex items-center gap-2 p-1.5 rounded-2xl bg-secondary/60 border border-border">
             <button
-              onClick={() => setRecordingMode("audio")}
+              onClick={() => {
+                if (!busyRef.current) setRecordingMode("audio");
+              }}
+              disabled={isBusy}
               className={`flex items-center gap-2 px-6 py-3 rounded-xl text-base font-semibold transition-all ${
                 recordingMode === "audio"
                   ? "bg-primary text-primary-foreground shadow-sm"
@@ -358,7 +537,10 @@ export function RecordingPortal({
               Audio Only
             </button>
             <button
-              onClick={() => setRecordingMode("video")}
+              onClick={() => {
+                if (!busyRef.current) setRecordingMode("video");
+              }}
+              disabled={isBusy}
               className={`flex items-center gap-2 px-6 py-3 rounded-xl text-base font-semibold transition-all ${
                 recordingMode === "video"
                   ? "bg-primary text-primary-foreground shadow-sm"
@@ -385,18 +567,24 @@ export function RecordingPortal({
         {!isRecording ? (
           <button
             onClick={handleStartRecording}
-            disabled={isUploading}
+            disabled={isBusy}
             className="group flex flex-col items-center gap-3 disabled:opacity-50"
           >
             <div className="flex items-center justify-center w-32 h-32 rounded-full bg-primary shadow-2xl group-hover:shadow-primary/30 group-active:scale-95 transition-all duration-200">
-              {isUploading ? (
+              {isUploading || isStarting || isStopping ? (
                 <Loader2 className="w-12 h-12 text-primary-foreground animate-spin" />
               ) : (
                 <Mic className="w-12 h-12 text-primary-foreground" />
               )}
             </div>
             <span className="text-xl font-bold text-primary">
-              Press to Start Talking
+              {isStarting
+                ? "Starting microphone..."
+                : isSaving
+                  ? "Saving recording..."
+                  : isStopping
+                    ? "Finishing recording..."
+                    : "Press to Start Talking"}
             </span>
           </button>
         ) : (
@@ -405,12 +593,78 @@ export function RecordingPortal({
             className="group flex flex-col items-center gap-3"
           >
             <div className="flex items-center justify-center w-32 h-32 rounded-full bg-destructive shadow-2xl group-active:scale-95 transition-all duration-200">
-              <Square className="w-10 h-10 text-destructive-foreground" fill="currentColor" />
+              <Square
+                className="w-10 h-10 text-destructive-foreground"
+                fill="currentColor"
+              />
             </div>
             <span className="text-xl font-bold text-destructive">
               Press to Stop
             </span>
           </button>
+        )}
+
+        {(isStarting || isRecording) && (
+          <Button variant="ghost" onClick={discardRecording}>
+            {isStarting
+              ? "Cancel microphone request"
+              : "Cancel and discard recording"}
+          </Button>
+        )}
+
+        {pendingRecording && !isSaving && (
+          <div
+            role="alert"
+            className="max-w-lg rounded-xl border border-destructive/30 p-5 text-center space-y-3"
+          >
+            <p className="font-semibold">
+              Your recording has not been saved yet.
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {uploadError ||
+                "Keep this page open and retry, or download a backup before leaving."}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              Duration: {formatDuration(pendingRecording.durationSeconds)}
+            </p>
+            {downloadUrl &&
+              (pendingRecording.mediaType === "video" ? (
+                <video
+                  src={downloadUrl}
+                  controls
+                  className="w-full rounded-lg"
+                />
+              ) : (
+                <audio src={downloadUrl} controls className="w-full" />
+              ))}
+            <div className="flex flex-wrap justify-center gap-3">
+              <Button onClick={() => void saveRecording(pendingRecording)}>
+                Retry saving
+              </Button>
+              {downloadUrl && (
+                <a
+                  className="inline-flex items-center text-sm underline"
+                  href={downloadUrl}
+                  download={`chapter-${pendingRecording.chapterId}.${recordingFileExtension(pendingRecording.blob.type)}`}
+                >
+                  Download backup
+                </a>
+              )}
+              <Button
+                variant="outline"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      "Discard this unsaved recording? Download a backup first if you want to keep it."
+                    )
+                  )
+                    discardRecording();
+                }}
+              >
+                Discard recording
+              </Button>
+            </div>
+          </div>
         )}
 
         {/* Error display */}
@@ -421,7 +675,7 @@ export function RecordingPortal({
         )}
 
         {/* Upload status */}
-        {uploadRecordingMutation.isPending && (
+        {isSaving && (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="w-4 h-4 animate-spin" />
             Saving your recording...
@@ -430,61 +684,99 @@ export function RecordingPortal({
       </div>
 
       {/* ─── Live Speech-to-Text Transcript ─── */}
-      {(isRecording || (speechRecognition.finalTranscript && !isRecording)) && showLiveTranscript && (
-        <div className="flex flex-col items-center gap-4 pt-4 border-t border-border/40">
-          <div className="flex items-center gap-2">
-            <FileText className="w-5 h-5 text-primary" />
-            <h3 className="text-lg font-semibold text-foreground">
-              Live Transcript
-            </h3>
-            {isRecording && speechRecognition.isListening && (
-              <span className="flex items-center gap-1.5 text-xs text-primary font-medium">
-                <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-                Listening...
-              </span>
-            )}
-            {!speechRecognition.isSupported && (
-              <span className="text-xs text-muted-foreground">
-                (Live transcription not supported in this browser — AI transcript will be generated after recording)
-              </span>
-            )}
-          </div>
-
-          {speechRecognition.isSupported && (
-            <div className="w-full max-w-2xl rounded-2xl border-2 border-border bg-card p-6 md:p-8 min-h-[120px]">
-              {speechRecognition.error && (
-                <p className="text-sm text-destructive mb-2">{speechRecognition.error}</p>
+      {(isRecording || (speechRecognition.finalTranscript && !isRecording)) &&
+        showLiveTranscript && (
+          <div className="flex flex-col items-center gap-4 pt-4 border-t border-border/40">
+            <div className="flex items-center gap-2">
+              <FileText className="w-5 h-5 text-primary" />
+              <h3 className="text-lg font-semibold text-foreground">
+                Live Transcript
+              </h3>
+              {isRecording && speechRecognition.isListening && (
+                <span className="flex items-center gap-1.5 text-xs text-primary font-medium">
+                  <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                  Listening...
+                </span>
               )}
-              <p className="text-base text-foreground leading-relaxed whitespace-pre-wrap font-light">
-                {speechRecognition.finalTranscript}
-                {speechRecognition.isListening && (
-                  <span className="text-muted-foreground italic">
-                    {speechRecognition.interimTranscript}
-                  </span>
-                )}
-                {!speechRecognition.finalTranscript && !speechRecognition.interimTranscript && !speechRecognition.isListening && (
-                  <span className="text-muted-foreground text-sm">
-                    Your spoken words will appear here in real-time as you talk.
-                  </span>
-                )}
-              </p>
-              {speechRecognition.finalTranscript && !isRecording && (
-                <div className="mt-4 pt-4 border-t border-border/40 flex items-center justify-between">
-                  <p className="text-xs text-muted-foreground">
-                    {savedLiveTranscript ? "Saved to the book!" : "Auto-saving to your book..."}
-                  </p>
-                  <button
-                    onClick={() => setShowLiveTranscript(false)}
-                    className="text-xs text-muted-foreground hover:text-foreground transition-colors"
-                  >
-                    Dismiss
-                  </button>
-                </div>
+              {!speechRecognition.isSupported && (
+                <span className="text-xs text-muted-foreground">
+                  (Live transcription not supported in this browser — AI
+                  transcript will be generated after recording)
+                </span>
               )}
             </div>
-          )}
-        </div>
-      )}
+
+            {speechRecognition.isSupported && (
+              <div className="w-full max-w-2xl rounded-2xl border-2 border-border bg-card p-6 md:p-8 min-h-[120px]">
+                {speechRecognition.error && (
+                  <p className="text-sm text-destructive mb-2">
+                    {speechRecognition.error}
+                  </p>
+                )}
+                <p className="text-base text-foreground leading-relaxed whitespace-pre-wrap font-light">
+                  {speechRecognition.finalTranscript}
+                  {speechRecognition.isListening && (
+                    <span className="text-muted-foreground italic">
+                      {speechRecognition.interimTranscript}
+                    </span>
+                  )}
+                  {!speechRecognition.finalTranscript &&
+                    !speechRecognition.interimTranscript &&
+                    !speechRecognition.isListening && (
+                      <span className="text-muted-foreground text-sm">
+                        Your spoken words will appear here in real-time as you
+                        talk.
+                      </span>
+                    )}
+                </p>
+                {speechRecognition.finalTranscript && !isRecording && (
+                  <div className="mt-4 pt-4 border-t border-border/40 flex items-center justify-between">
+                    <p className="text-xs text-muted-foreground">
+                      {savedLiveTranscript
+                        ? "Saved to the book!"
+                        : pendingRecording
+                          ? "Draft kept locally until your recording is saved."
+                          : "Local draft — save it below if you want to use it in your book."}
+                    </p>
+                    {!savedLiveTranscript &&
+                      captureTargetRef.current?.chapterId ===
+                        currentChapter.id && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isBusy}
+                          onClick={() => {
+                            const chapterId =
+                              captureTargetRef.current?.chapterId;
+                            if (
+                              chapterId === undefined ||
+                              busyRef.current ||
+                              pendingRef.current
+                            )
+                              return;
+                            saveTranscriptMutation.mutate({
+                              chapterId,
+                              transcript: speechRecognition.finalTranscript,
+                            });
+                          }}
+                        >
+                          {saveTranscriptMutation.isPending
+                            ? "Saving..."
+                            : "Use live transcript"}
+                        </Button>
+                      )}
+                    <button
+                      onClick={() => setShowLiveTranscript(false)}
+                      className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
       {/* ─── Photo Upload ─── */}
       <div className="flex flex-col items-center gap-4 pt-4 border-t border-border/40">
@@ -501,7 +793,7 @@ export function RecordingPortal({
             <Button
               variant="outline"
               onClick={() => photoInputRef.current?.click()}
-              disabled={isUploading}
+              disabled={isBusy}
             >
               <Camera className="w-4 h-4 mr-2" />
               Replace Photo
@@ -512,7 +804,7 @@ export function RecordingPortal({
             variant="outline"
             size="lg"
             onClick={() => photoInputRef.current?.click()}
-            disabled={isUploading}
+            disabled={isBusy}
             className="text-base px-8 py-5 h-auto rounded-2xl"
           >
             <Camera className="w-5 h-5 mr-2" />
@@ -528,7 +820,10 @@ export function RecordingPortal({
         />
       </div>
 
-      <StoryContextEditor chapter={currentChapter} onUpdated={onChaptersUpdated} />
+      <StoryContextEditor
+        chapter={currentChapter}
+        onUpdated={onChaptersUpdated}
+      />
 
       {/* ─── Recording Playback (if completed) ─── */}
       {currentChapter.mediaUrl && !isRecording && (
@@ -576,36 +871,51 @@ export function RecordingPortal({
             Story Transcript
           </h3>
 
-          {currentChapter.transcript ? (
+          {latestUpload?.transcriptionStatus === "failed" &&
+            !transcribeMutation.isSuccess && (
+              <p
+                role="status"
+                className="text-sm text-muted-foreground text-center max-w-md"
+              >
+                Your recording is saved. Its transcript could not be generated:{" "}
+                {latestUpload.transcriptionError || "Please retry below."}
+              </p>
+            )}
+
+          {displayTranscript ? (
             <div className="w-full max-w-2xl rounded-2xl border-2 border-border bg-card p-6 md:p-8">
               <div className="flex items-center gap-2 mb-4">
                 <Sparkles className="w-4 h-4 text-primary/60" />
                 <span className="text-xs font-semibold uppercase tracking-wider text-primary">
                   AI-Generated Transcript
                 </span>
-                {currentChapter.transcriptLanguage && (
+                {displayTranscriptLanguage && (
                   <span className="text-xs text-muted-foreground ml-auto">
-                    Language: {currentChapter.transcriptLanguage}
+                    Language: {displayTranscriptLanguage}
                   </span>
                 )}
               </div>
               <p className="text-base text-foreground leading-relaxed whitespace-pre-wrap font-light">
-                {currentChapter.transcript}
+                {displayTranscript}
               </p>
               <p className="text-xs text-muted-foreground mt-4 pt-4 border-t border-border/40">
-                This transcript will be printed in your legacy book alongside the photo and QR code.
+                This transcript will be printed in your legacy book alongside
+                the photo and QR code.
               </p>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-3">
               <p className="text-sm text-muted-foreground text-center max-w-md">
-                No transcript yet. Generate one automatically from your recording using AI.
+                No transcript yet. Generate one automatically from your
+                recording using AI.
               </p>
               <Button
                 variant="outline"
                 size="lg"
-                onClick={() => transcribeMutation.mutate({ chapterId: currentChapter.id })}
-                disabled={transcribeMutation.isPending}
+                onClick={() =>
+                  transcribeMutation.mutate({ chapterId: currentChapter.id })
+                }
+                disabled={isBusy}
                 className="text-base px-8 py-5 h-auto rounded-2xl"
               >
                 {transcribeMutation.isPending ? (
@@ -626,7 +936,7 @@ export function RecordingPortal({
       )}
 
       {/* ─── AI Chapter Title & Summary Section ─── */}
-      {currentChapter.transcript && !isRecording && (
+      {displayTranscript && !isRecording && (
         <div className="flex flex-col items-center gap-4 pt-4 border-t border-border/40">
           <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
             <BookOpen className="w-5 h-5 text-primary" />
@@ -655,19 +965,29 @@ export function RecordingPortal({
               </p>
               <div className="flex items-center justify-between mt-4 pt-4 border-t border-border/40">
                 <p className="text-xs text-muted-foreground">
-                  This title and summary will appear in your printed legacy book.
+                  This title and summary will appear in your printed legacy
+                  book.
                 </p>
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => generateTitleSummaryMutation.mutate({ chapterId: currentChapter.id })}
-                  disabled={generateTitleSummaryMutation.isPending}
+                  onClick={() =>
+                    generateTitleSummaryMutation.mutate({
+                      chapterId: currentChapter.id,
+                    })
+                  }
+                  disabled={isBusy}
                   className="text-xs"
                 >
                   {generateTitleSummaryMutation.isPending ? (
-                    <><Loader2 className="w-3 h-3 mr-1 animate-spin" /> Regenerating...</>
+                    <>
+                      <Loader2 className="w-3 h-3 mr-1 animate-spin" />{" "}
+                      Regenerating...
+                    </>
                   ) : (
-                    <><Sparkles className="w-3 h-3 mr-1" /> Regenerate</>
+                    <>
+                      <Sparkles className="w-3 h-3 mr-1" /> Regenerate
+                    </>
                   )}
                 </Button>
               </div>
@@ -675,13 +995,18 @@ export function RecordingPortal({
           ) : (
             <div className="flex flex-col items-center gap-3">
               <p className="text-sm text-muted-foreground text-center max-w-md">
-                Automatically generate an elegant chapter title and brief summary from your transcript using AI.
+                Automatically generate an elegant chapter title and brief
+                summary from your transcript using AI.
               </p>
               <Button
                 variant="default"
                 size="lg"
-                onClick={() => generateTitleSummaryMutation.mutate({ chapterId: currentChapter.id })}
-                disabled={generateTitleSummaryMutation.isPending}
+                onClick={() =>
+                  generateTitleSummaryMutation.mutate({
+                    chapterId: currentChapter.id,
+                  })
+                }
+                disabled={isBusy}
                 className="text-base px-8 py-5 h-auto rounded-2xl"
               >
                 {generateTitleSummaryMutation.isPending ? (
@@ -701,7 +1026,9 @@ export function RecordingPortal({
         </div>
       )}
 
-      {currentChapter.transcript && !isRecording && <FollowUpPrompts chapterId={currentChapter.id} />}
+      {displayTranscript && !isRecording && (
+        <FollowUpPrompts chapterId={currentChapter.id} />
+      )}
     </div>
   );
 }

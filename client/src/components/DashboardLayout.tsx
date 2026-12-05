@@ -19,15 +19,15 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { startLogin } from "@/const";
 import { useIsMobile } from "@/hooks/useMobile";
 import { BookHeart, House, LogOut, PanelLeft } from "lucide-react";
 import { CSSProperties, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { DashboardLayoutSkeleton } from './DashboardLayoutSkeleton';
+import { DashboardLayoutSkeleton } from "./DashboardLayoutSkeleton";
 import { Button } from "./ui/button";
 import { AccessibilityControls } from "./AccessibilityControls";
 import { TrialStatusBanner } from "./TrialStatusBanner";
+import { toast } from "sonner";
 
 const menuItems = [
   { icon: BookHeart, label: "My Legacy Books", path: "/dashboard" },
@@ -41,8 +41,10 @@ const MAX_WIDTH = 480;
 
 export default function DashboardLayout({
   children,
+  navigationBlocked = false,
 }: {
   children: React.ReactNode;
+  navigationBlocked?: boolean;
 }) {
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const saved = localStorage.getItem(SIDEBAR_WIDTH_KEY);
@@ -55,7 +57,7 @@ export default function DashboardLayout({
   }, [sidebarWidth]);
 
   if (loading) {
-    return <DashboardLayoutSkeleton />
+    return <DashboardLayoutSkeleton />;
   }
 
   if (!user) {
@@ -67,11 +69,12 @@ export default function DashboardLayout({
               Sign in to continue
             </h1>
             <p className="text-sm text-muted-foreground text-center max-w-sm">
-              Access to this dashboard requires authentication. Continue to launch the login flow.
+              Access to this dashboard requires authentication. Continue to
+              launch the login flow.
             </p>
           </div>
           <Button
-            onClick={() => startLogin()}
+            onClick={() => window.location.assign("/login")}
             size="lg"
             className="w-full shadow-lg hover:shadow-xl transition-all"
           >
@@ -90,7 +93,10 @@ export default function DashboardLayout({
         } as CSSProperties
       }
     >
-      <DashboardLayoutContent setSidebarWidth={setSidebarWidth}>
+      <DashboardLayoutContent
+        setSidebarWidth={setSidebarWidth}
+        navigationBlocked={navigationBlocked}
+      >
         {children}
       </DashboardLayoutContent>
     </SidebarProvider>
@@ -100,11 +106,13 @@ export default function DashboardLayout({
 type DashboardLayoutContentProps = {
   children: React.ReactNode;
   setSidebarWidth: (width: number) => void;
+  navigationBlocked: boolean;
 };
 
 function DashboardLayoutContent({
   children,
   setSidebarWidth,
+  navigationBlocked,
 }: DashboardLayoutContentProps) {
   const { user, logout } = useAuth();
   const [location, setLocation] = useLocation();
@@ -186,7 +194,15 @@ function DashboardLayoutContent({
                   <SidebarMenuItem key={item.path}>
                     <SidebarMenuButton
                       isActive={isActive}
-                      onClick={() => setLocation(item.path)}
+                      onClick={() => {
+                        if (navigationBlocked) {
+                          toast.info(
+                            "Finish saving or discard your recording before leaving."
+                          );
+                          return;
+                        }
+                        setLocation(item.path);
+                      }}
                       tooltip={item.label}
                       className={`h-10 transition-all font-normal`}
                     >
@@ -223,7 +239,15 @@ function DashboardLayoutContent({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-48">
                 <DropdownMenuItem
-                  onClick={logout}
+                  onClick={() => {
+                    if (navigationBlocked) {
+                      toast.info(
+                        "Finish saving or discard your recording before signing out."
+                      );
+                      return;
+                    }
+                    void logout();
+                  }}
                   className="cursor-pointer text-destructive focus:text-destructive"
                 >
                   <LogOut className="mr-2 h-4 w-4" />

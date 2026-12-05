@@ -137,3 +137,25 @@
 - [x] Add an upgrade screen for exhausted allowances, including a $50 50-entry legacy-book activation option
 - [x] Reframe public pricing around entry allowances and upgrade paths
 - [x] Add tests for entry limits, account activation, administrative account listing, and upgrade access
+
+## Phase 16: Recording, posting, and new-entry repair
+
+- [x] Recover the newer remote release without overwriting its features (117a804)
+- [x] Persist Memory Lane quick recordings instead of only showing a success toast
+- [x] Repair recorder lifecycle, MIME handling, saving/retry feedback, and transcript targeting
+- [x] Remove repeated automatic chapter creation and add an explicit new-entry action
+- [x] Ensure written memories save even when optional AI keyword generation fails
+- [x] Verify ownership and allowance checks for affected mutations
+- [x] Add regression tests, run full tests/type/build checks, and verify browser flows
+- [x] Align missing preview database fields/tables with the recovered schema, preserving records
+- [x] Reconcile the verified migration ledger and confirm normal migration commands run
+- [x] Document verified behavior and remaining microphone/publishing limits
+
+### Repair validation — December 5, 2026
+
+- Full suite: 170 passing tests across 11 files; TypeScript, production build, and diff whitespace checks pass. Build retains the existing large-bundle warning.
+- Browser-tested in an isolated synthetic account/book: email signup, new-book creation, explicit first and additional entries, selected chapter 3 after creation, written-memory persistence and word-cloud updates, and main-portal synthetic audio upload with saved playback, QR, and transcription.
+- Memory Lane synthetic capture: forced one upload failure, confirmed truthful unsaved state with local playback/retry/download, retried into the same chapter, and verified two total recorded chapters (no retry duplicate), persisted media/QR/transcripts, and correct 3-of-10 usage including the written memory. Empty draft creation does not increase usage.
+- The preview server initially served an older router and the database lacked newer release fields. Restarted the managed server, applied only missing additive schema changes, verified all 19 application tables/columns, and recorded reviewed existing migrations. No family records were deleted or truncated.
+- Physical microphone, camera, Safari hardware, and browser speech-recognition permission behavior require real-device testing. Synthetic browser audio was used for upload tests; live browser speech recognition reported a permission denial independently of successful synthetic capture.
+- Unsaved recordings are retained in the current tab, not durable across forced close/crash; a downloadable backup is offered. The public domains have not been republished with this repair by preview/checkpoint creation alone.

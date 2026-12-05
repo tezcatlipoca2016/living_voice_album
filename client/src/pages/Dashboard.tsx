@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { RecordingPortal } from "@/components/RecordingPortal";
 import { MediaStatusTracker } from "@/components/MediaStatusTracker";
@@ -21,6 +21,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { nextChapterSlot } from "@/lib/quickRecording";
 import {
   Dialog,
   DialogContent,
@@ -52,27 +54,73 @@ import {
   Tags,
 } from "lucide-react";
 import { toast } from "sonner";
-import { startLogin } from "@/const";
 
-type View = "overview" | "record" | "tracker" | "prompts" | "ai" | "layout" | "mindmap" | "memory" | "timeline" | "production" | "collaborate" | "reliability" | "export" | "sharing" | "people" | "admin";
+type View =
+  | "overview"
+  | "record"
+  | "tracker"
+  | "prompts"
+  | "ai"
+  | "layout"
+  | "mindmap"
+  | "memory"
+  | "timeline"
+  | "production"
+  | "collaborate"
+  | "reliability"
+  | "export"
+  | "sharing"
+  | "people"
+  | "admin";
 
 export default function Dashboard() {
   const { user, loading } = useAuth();
   const [view, setView] = useState<View>("overview");
-  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(
+    null
+  );
   const [showNewProject, setShowNewProject] = useState(false);
   const [newProjectTitle, setNewProjectTitle] = useState("");
   const [newProjectRecipient, setNewProjectRecipient] = useState("");
 
-  const projectsQuery = trpc.projects.list.useQuery();
+  const utils = trpc.useUtils();
+  const [selectedChapterId, setSelectedChapterId] = useState<
+    number | undefined
+  >();
+  const [showNewEntry, setShowNewEntry] = useState(false);
+  const [newEntryPrompt, setNewEntryPrompt] = useState(
+    "Tell us about a memory you would like your family to always remember."
+  );
+  const [recordingBusy, setRecordingBusy] = useState(false);
+  const recordingBusyRef = useRef(false);
+  const creatingEntryRef = useRef(false);
+  const handleBusyChange = useCallback((busy: boolean) => {
+    recordingBusyRef.current = busy;
+    setRecordingBusy(busy);
+  }, []);
+  const navigateView = useCallback((next: View) => {
+    if (recordingBusyRef.current) {
+      toast.info(
+        "Finish saving or discard your recording before leaving this view."
+      );
+      return;
+    }
+    setView(next);
+  }, []);
+
+  const projectsQuery = trpc.projects.list.useQuery(undefined, {
+    enabled: Boolean(user),
+  });
   const chaptersQuery = trpc.chapters.list.useQuery(
     { projectId: selectedProjectId! },
-    { enabled: selectedProjectId !== null },
+    { enabled: Boolean(user) && selectedProjectId !== null }
   );
   const promptsQuery = trpc.prompts.list.useQuery();
-  const customPromptsQuery = trpc.customPrompts.list.useQuery();
+  const customPromptsQuery = trpc.customPrompts.list.useQuery(undefined, {
+    enabled: Boolean(user),
+  });
   const createProjectMutation = trpc.projects.create.useMutation({
-    onSuccess: (project) => {
+    onSuccess: project => {
       toast.success("Project created! Let's start recording.");
       setShowNewProject(false);
       setNewProjectTitle("");
@@ -80,10 +128,12 @@ export default function Dashboard() {
       projectsQuery.refetch();
       if (project) {
         setSelectedProjectId(project.id);
-        setView("record");
+        setSelectedChapterId(undefined);
+        setShowNewEntry(true);
+        navigateView("record");
       }
     },
-    onError: (err) => {
+    onError: err => {
       toast.error("Failed to create project: " + err.message);
     },
   });
@@ -94,11 +144,14 @@ export default function Dashboard() {
   const prompts = promptsQuery.data ?? [];
   const customPrompts = customPromptsQuery.data ?? [];
 
-  // Merge default and custom prompts for chapter creation
-  const allPrompts = [
-    ...prompts.map(p => ({ text: p.text, isCustom: false })),
-    ...customPrompts.map(p => ({ text: p.text, isCustom: true })),
-  ];
+  // Suggestions are only used when the family explicitly adds an entry.
+  const allPrompts = useMemo(
+    () => [
+      ...prompts.map(p => ({ text: p.text, isCustom: false })),
+      ...customPrompts.map(p => ({ text: p.text, isCustom: true })),
+    ],
+    [promptsQuery.data, customPromptsQuery.data]
+  );
 
   // Auto-select first project if available
   useEffect(() => {
@@ -107,36 +160,56 @@ export default function Dashboard() {
     }
   }, [projects, selectedProjectId]);
 
-  // Auto-create chapters when entering a new project with no chapters
-  const ensureChapters = useCallback(async () => {
-    if (!selectedProjectId || chapters.length > 0 || allPrompts.length === 0) return;
-    // Create chapters from merged default + custom prompts (up to 12)
-    const maxChapters = Math.min(12, allPrompts.length);
-    for (let i = 0; i < maxChapters; i++) {
-      await createChapterMutation.mutateAsync({
+  const handleAddEntry = async () => {
+    if (
+      !selectedProjectId ||
+      !newEntryPrompt.trim() ||
+      creatingEntryRef.current ||
+      recordingBusyRef.current
+    )
+      return;
+    creatingEntryRef.current = true;
+    try {
+      const existing = await utils.chapters.list.fetch({
         projectId: selectedProjectId,
-        promptText: allPrompts[i].text,
-        slotNumber: i + 1,
       });
+      const chapter = await createChapterMutation.mutateAsync({
+        projectId: selectedProjectId,
+        promptText: newEntryPrompt.trim(),
+        slotNumber: nextChapterSlot(existing),
+      });
+      if (!chapter) throw new Error("The new entry could not be created.");
+      utils.chapters.list.setData({ projectId: selectedProjectId }, [
+        ...existing,
+        chapter,
+      ]);
+      setSelectedChapterId(chapter.id);
+      setShowNewEntry(false);
+      toast.success(
+        "New entry ready. Press to Start Talking when you are ready."
+      );
+      void utils.chapters.list.invalidate({ projectId: selectedProjectId });
+    } catch (err) {
+      toast.error(
+        "Could not add entry: " +
+          (err instanceof Error ? err.message : "Please try again.")
+      );
+    } finally {
+      creatingEntryRef.current = false;
     }
-    chaptersQuery.refetch();
-  }, [selectedProjectId, chapters.length, allPrompts, createChapterMutation, chaptersQuery]);
-
-  useEffect(() => {
-    ensureChapters();
-  }, [ensureChapters]);
+  };
 
   const refreshChapters = () => {
     chaptersQuery.refetch();
   };
 
   const handleRecordNow = (chapterId: number) => {
-    // Find the chapter index and navigate to record view
-    const idx = chapters.findIndex(c => c.id === chapterId);
-    if (idx >= 0) {
-      // We need to set the current index in RecordingPortal
-      // For now, just switch to record view
-      setView("record");
+    if (
+      !recordingBusyRef.current &&
+      chapters.some(chapter => chapter.id === chapterId)
+    ) {
+      setSelectedChapterId(chapterId);
+      navigateView("record");
     }
   };
 
@@ -148,7 +221,9 @@ export default function Dashboard() {
       <div className="min-h-screen flex items-center justify-center">
         <div className="flex flex-col items-center gap-4">
           <div className="w-10 h-10 rounded-full border-4 border-primary/20 border-t-primary animate-spin" />
-          <p className="text-sm text-muted-foreground">Loading your dashboard...</p>
+          <p className="text-sm text-muted-foreground">
+            Loading your dashboard...
+          </p>
         </div>
       </div>
     );
@@ -163,9 +238,14 @@ export default function Dashboard() {
             Please Sign In
           </h1>
           <p className="text-muted-foreground mb-6">
-            You need to be signed in to access your family legacy dashboard and recording portal.
+            You need to be signed in to access your family legacy dashboard and
+            recording portal.
           </p>
-          <Button size="lg" onClick={() => startLogin()} className="text-base rounded-xl">
+          <Button
+            size="lg"
+            onClick={() => window.location.assign("/login")}
+            className="text-base rounded-xl"
+          >
             Sign In to Continue
           </Button>
         </div>
@@ -175,10 +255,31 @@ export default function Dashboard() {
 
   if (view === "admin") {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
-          <Button variant="ghost" size="sm" className="w-fit" onClick={() => setView("overview")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Dashboard</Button>
-          {user.role === "admin" ? <AdminAccountDashboard /> : <Card className="max-w-xl mx-auto p-8 text-center"><UsersRound className="w-9 h-9 mx-auto text-primary/50" /><h2 className="font-display text-2xl font-semibold mt-4">Admin access only</h2><p className="text-muted-foreground mt-2">This account audience is available only to Living Voice Album administrators.</p></Card>}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="w-fit"
+            onClick={() => navigateView("overview")}
+          >
+            <ArrowLeft className="w-4 h-4 mr-2" />
+            Back to Dashboard
+          </Button>
+          {user.role === "admin" ? (
+            <AdminAccountDashboard />
+          ) : (
+            <Card className="max-w-xl mx-auto p-8 text-center">
+              <UsersRound className="w-9 h-9 mx-auto text-primary/50" />
+              <h2 className="font-display text-2xl font-semibold mt-4">
+                Admin access only
+              </h2>
+              <p className="text-muted-foreground mt-2">
+                This account audience is available only to Living Voice Album
+                administrators.
+              </p>
+            </Card>
+          )}
         </div>
       </DashboardLayout>
     );
@@ -187,7 +288,7 @@ export default function Dashboard() {
   // ─── Overview View ───
   if (view === "overview") {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-8 p-4 md:p-8">
           {/* Header */}
           <div className="flex items-center justify-between flex-wrap gap-4">
@@ -199,7 +300,16 @@ export default function Dashboard() {
                 Your family legacy projects and recordings.
               </p>
             </div>
-            {user.role === "admin" && <Button variant="outline" size="lg" onClick={() => setView("admin")}><UsersRound className="w-5 h-5 mr-2" />Account Audience</Button>}
+            {user.role === "admin" && (
+              <Button
+                variant="outline"
+                size="lg"
+                onClick={() => navigateView("admin")}
+              >
+                <UsersRound className="w-5 h-5 mr-2" />
+                Account Audience
+              </Button>
+            )}
             <Dialog open={showNewProject} onOpenChange={setShowNewProject}>
               <DialogTrigger asChild>
                 <Button size="lg" className="text-base rounded-xl">
@@ -226,7 +336,10 @@ export default function Dashboard() {
                     />
                   </div>
                   <div className="flex flex-col gap-2">
-                    <Label htmlFor="recipient" className="text-sm font-semibold">
+                    <Label
+                      htmlFor="recipient"
+                      className="text-sm font-semibold"
+                    >
                       Whose stories are we preserving?
                     </Label>
                     <Input
@@ -259,7 +372,9 @@ export default function Dashboard() {
             </Dialog>
           </div>
 
-          {projects.length === 0 && <FirstBookGuide onCreateBook={() => setShowNewProject(true)} />}
+          {projects.length === 0 && (
+            <FirstBookGuide onCreateBook={() => setShowNewProject(true)} />
+          )}
 
           {/* Projects grid */}
           {projects.length === 0 ? (
@@ -273,15 +388,26 @@ export default function Dashboard() {
                 and uploading photos. Each book becomes a beautiful printed
                 heirloom with QR codes linking to voice recordings.
               </p>
-              <Button size="lg" onClick={() => setShowNewProject(true)} className="text-base rounded-xl"><Plus className="w-5 h-5 mr-2" />Create Your First Legacy Book</Button>
+              <Button
+                size="lg"
+                onClick={() => setShowNewProject(true)}
+                className="text-base rounded-xl"
+              >
+                <Plus className="w-5 h-5 mr-2" />
+                Create Your First Legacy Book
+              </Button>
             </Card>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {projects.map(project => {
-                const projectChapters = project.id === selectedProjectId ? chapters : [];
-                const completed = projectChapters.filter(c => c.status === "complete").length;
+                const projectChapters =
+                  project.id === selectedProjectId ? chapters : [];
+                const completed = projectChapters.filter(
+                  c => c.status === "complete"
+                ).length;
                 const total = projectChapters.length;
-                const progress = total > 0 ? Math.round((completed / total) * 100) : 0;
+                const progress =
+                  total > 0 ? Math.round((completed / total) * 100) : 0;
 
                 return (
                   <Card
@@ -289,19 +415,23 @@ export default function Dashboard() {
                     className="p-6 hover:shadow-lg transition-all cursor-pointer group"
                     onClick={() => {
                       setSelectedProjectId(project.id);
-                      setView("record");
+                      navigateView("record");
                     }}
                   >
                     <div className="flex items-start justify-between mb-4">
                       <div className="flex items-center justify-center w-12 h-12 rounded-xl bg-primary/8 border border-primary/12">
                         <BookOpen className="w-6 h-6 text-primary" />
                       </div>
-                      <span className={`text-xs font-semibold px-3 py-1 rounded-full ${
-                        project.status === "completed"
-                          ? "bg-primary/10 text-primary"
-                          : "bg-secondary text-muted-foreground"
-                      }`}>
-                        {project.status === "completed" ? "Completed" : "In Progress"}
+                      <span
+                        className={`text-xs font-semibold px-3 py-1 rounded-full ${
+                          project.status === "completed"
+                            ? "bg-primary/10 text-primary"
+                            : "bg-secondary text-muted-foreground"
+                        }`}
+                      >
+                        {project.status === "completed"
+                          ? "Completed"
+                          : "In Progress"}
                       </span>
                     </div>
                     <h3 className="font-display text-xl font-semibold text-foreground mb-1">
@@ -347,7 +477,7 @@ export default function Dashboard() {
   // ─── Record View ───
   if (view === "record" && selectedProjectId) {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
           {/* Top bar */}
           <div className="flex items-center justify-between flex-wrap gap-4">
@@ -355,7 +485,7 @@ export default function Dashboard() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => setView("overview")}
+                onClick={() => navigateView("overview")}
               >
                 <ArrowLeft className="w-4 h-4 mr-2" />
                 All Projects
@@ -371,11 +501,23 @@ export default function Dashboard() {
                 )}
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                size="sm"
+                disabled={
+                  recordingBusy ||
+                  chaptersQuery.isLoading ||
+                  chaptersQuery.isError
+                }
+                onClick={() => setShowNewEntry(true)}
+              >
+                <Plus className="w-4 h-4 mr-2" />
+                Add New Entry
+              </Button>
               <Button
                 variant={view === "record" ? "default" : "outline"}
                 size="sm"
-                onClick={() => setView("record")}
+                onClick={() => navigateView("record")}
               >
                 <Mic className="w-4 h-4 mr-2" />
                 Record
@@ -383,7 +525,7 @@ export default function Dashboard() {
               <Button
                 variant={(view as string) === "tracker" ? "default" : "outline"}
                 size="sm"
-                onClick={() => setView("tracker")}
+                onClick={() => navigateView("tracker")}
               >
                 <LayoutGrid className="w-4 h-4 mr-2" />
                 Status Tracker
@@ -391,7 +533,7 @@ export default function Dashboard() {
               <Button
                 variant={(view as string) === "prompts" ? "default" : "outline"}
                 size="sm"
-                onClick={() => setView("prompts")}
+                onClick={() => navigateView("prompts")}
               >
                 <MessageCircle className="w-4 h-4 mr-2" />
                 Custom Prompts
@@ -399,7 +541,7 @@ export default function Dashboard() {
               <Button
                 variant={(view as string) === "ai" ? "default" : "outline"}
                 size="sm"
-                onClick={() => setView("ai")}
+                onClick={() => navigateView("ai")}
               >
                 <Sparkles className="w-4 h-4 mr-2" />
                 AI Generator
@@ -407,7 +549,7 @@ export default function Dashboard() {
               <Button
                 variant={(view as string) === "layout" ? "default" : "outline"}
                 size="sm"
-                onClick={() => setView("layout")}
+                onClick={() => navigateView("layout")}
               >
                 <Layout className="w-4 h-4 mr-2" />
                 Book Layout
@@ -415,7 +557,7 @@ export default function Dashboard() {
               <Button
                 variant={(view as string) === "mindmap" ? "default" : "outline"}
                 size="sm"
-                onClick={() => setView("mindmap")}
+                onClick={() => navigateView("mindmap")}
               >
                 <Brain className="w-4 h-4 mr-2" />
                 Mind Map
@@ -423,36 +565,64 @@ export default function Dashboard() {
               <Button
                 variant={(view as string) === "memory" ? "default" : "outline"}
                 size="sm"
-                onClick={() => setView("memory")}
+                onClick={() => navigateView("memory")}
               >
                 <Cloud className="w-4 h-4 mr-2" />
                 Memory Lane
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setView("people")}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigateView("people")}
+              >
                 <Tags className="w-4 h-4 mr-2" />
                 People Tags
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setView("timeline")}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigateView("timeline")}
+              >
                 <CalendarDays className="w-4 h-4 mr-2" />
                 Timeline
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setView("production")}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigateView("production")}
+              >
                 <FileHeart className="w-4 h-4 mr-2" />
                 Produce Book
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setView("collaborate")}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigateView("collaborate")}
+              >
                 <UsersRound className="w-4 h-4 mr-2" />
                 Collaborate
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setView("reliability")}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigateView("reliability")}
+              >
                 <ShieldCheck className="w-4 h-4 mr-2" />
                 Trust Center
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setView("sharing")}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigateView("sharing")}
+              >
                 <Share2 className="w-4 h-4 mr-2" />
                 Share
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setView("export")}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigateView("export")}
+              >
                 <Download className="w-4 h-4 mr-2" />
                 Export
               </Button>
@@ -460,21 +630,132 @@ export default function Dashboard() {
           </div>
 
           {/* Recording Portal */}
-          {chapters.length > 0 ? (
+          {chaptersQuery.isLoading ? (
+            <Card className="p-12 text-center">
+              <p className="text-muted-foreground">
+                Loading your story entries...
+              </p>
+            </Card>
+          ) : chaptersQuery.isError ? (
+            <Card className="p-12 text-center space-y-4">
+              <p role="alert" className="text-destructive">
+                Could not load entries: {chaptersQuery.error.message}
+              </p>
+              <Button variant="outline" onClick={() => chaptersQuery.refetch()}>
+                Try Again
+              </Button>
+            </Card>
+          ) : chapters.length > 0 ? (
             <RecordingPortal
+              key={selectedProjectId}
               projectId={selectedProjectId}
               chapters={chapters}
+              initialChapterId={selectedChapterId}
+              onBusyChange={handleBusyChange}
               onChaptersUpdated={refreshChapters}
             />
           ) : (
-            <div className="flex flex-col items-center justify-center py-20">
-              <p className="text-muted-foreground">
-                {prompts.length === 0
-                  ? "Loading prompts..."
-                  : "Setting up your chapters..."}
+            <Card className="p-12 text-center space-y-4">
+              <Mic className="w-10 h-10 text-primary/50 mx-auto" />
+              <h2 className="font-display text-2xl font-semibold">
+                Every family story starts with one memory.
+              </h2>
+              <p className="text-muted-foreground max-w-lg mx-auto">
+                Add a story entry, choose a question, then record audio or
+                video. Nothing records until you press the start button.
               </p>
-            </div>
+              <Button size="lg" onClick={() => setShowNewEntry(true)}>
+                <Plus className="w-5 h-5 mr-2" />
+                Add Your First Story
+              </Button>
+            </Card>
           )}
+          <Dialog
+            open={showNewEntry}
+            onOpenChange={open => {
+              if (!createChapterMutation.isPending && !creatingEntryRef.current)
+                setShowNewEntry(open);
+            }}
+          >
+            <DialogContent className="sm:max-w-lg">
+              <DialogHeader>
+                <DialogTitle className="font-display text-2xl">
+                  Add a New Story Entry
+                </DialogTitle>
+              </DialogHeader>
+              <div className="space-y-4 py-2">
+                <p className="text-sm text-muted-foreground">
+                  Choose a question or write your own. This creates one entry in
+                  this book, ready for a recording and photo.
+                </p>
+                {allPrompts.length > 0 && (
+                  <div className="space-y-2">
+                    <Label htmlFor="entry-suggestion">
+                      Choose a suggested question
+                    </Label>
+                    <select
+                      id="entry-suggestion"
+                      className="w-full rounded-md border border-input bg-background text-foreground p-3 text-sm"
+                      defaultValue=""
+                      disabled={createChapterMutation.isPending}
+                      onChange={event => {
+                        if (event.target.value)
+                          setNewEntryPrompt(event.target.value);
+                      }}
+                    >
+                      <option value="">
+                        Browse family interview questions...
+                      </option>
+                      {allPrompts.map((prompt, index) => (
+                        <option key={index} value={prompt.text}>
+                          {prompt.isCustom ? "Your question: " : ""}
+                          {prompt.text}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div className="space-y-2">
+                  <Label htmlFor="entry-question">
+                    Story topic or interview question
+                  </Label>
+                  <Textarea
+                    id="entry-question"
+                    value={newEntryPrompt}
+                    maxLength={2000}
+                    disabled={createChapterMutation.isPending}
+                    onChange={event => setNewEntryPrompt(event.target.value)}
+                    className="min-h-[110px] text-base"
+                  />
+                </div>
+                {createChapterMutation.error && (
+                  <p role="alert" className="text-sm text-destructive">
+                    Entry not added: {createChapterMutation.error.message}. Your
+                    question is still here.
+                  </p>
+                )}
+                <div className="flex justify-end gap-2">
+                  <Button
+                    variant="outline"
+                    disabled={createChapterMutation.isPending}
+                    onClick={() => setShowNewEntry(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    disabled={
+                      createChapterMutation.isPending || !newEntryPrompt.trim()
+                    }
+                    onClick={handleAddEntry}
+                  >
+                    {createChapterMutation.isPending
+                      ? "Adding Entry..."
+                      : "Add Entry & Record"}
+                  </Button>
+                </div>
+              </div>
+            </DialogContent>
+          </Dialog>
         </div>
       </DashboardLayout>
     );
@@ -483,7 +764,7 @@ export default function Dashboard() {
   // ─── Tracker View ───
   if (view === "tracker" && selectedProjectId) {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
           {/* Top bar */}
           <div className="flex items-center justify-between flex-wrap gap-4">
@@ -491,7 +772,7 @@ export default function Dashboard() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => setView("overview")}
+                onClick={() => navigateView("overview")}
               >
                 <ArrowLeft className="w-4 h-4 mr-2" />
                 All Projects
@@ -505,11 +786,11 @@ export default function Dashboard() {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setView("record")}
+                onClick={() => navigateView("record")}
               >
                 <Mic className="w-4 h-4 mr-2" />
                 Record
@@ -517,7 +798,7 @@ export default function Dashboard() {
               <Button
                 variant={view === "tracker" ? "default" : "outline"}
                 size="sm"
-                onClick={() => setView("tracker")}
+                onClick={() => navigateView("tracker")}
               >
                 <LayoutGrid className="w-4 h-4 mr-2" />
                 Status Tracker
@@ -543,7 +824,7 @@ export default function Dashboard() {
   // ─── Book Layout Editor View ───
   if (view === "layout" && selectedProjectId) {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
           {/* Top bar */}
           <div className="flex items-center justify-between flex-wrap gap-4">
@@ -551,7 +832,7 @@ export default function Dashboard() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => setView("overview")}
+                onClick={() => navigateView("overview")}
               >
                 <ArrowLeft className="w-4 h-4 mr-2" />
                 All Projects
@@ -565,11 +846,11 @@ export default function Dashboard() {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setView("record")}
+                onClick={() => navigateView("record")}
               >
                 <Mic className="w-4 h-4 mr-2" />
                 Record
@@ -577,7 +858,7 @@ export default function Dashboard() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setView("tracker")}
+                onClick={() => navigateView("tracker")}
               >
                 <LayoutGrid className="w-4 h-4 mr-2" />
                 Status Tracker
@@ -585,7 +866,7 @@ export default function Dashboard() {
               <Button
                 variant={view === "layout" ? "default" : "outline"}
                 size="sm"
-                onClick={() => setView("layout")}
+                onClick={() => navigateView("layout")}
               >
                 <Layout className="w-4 h-4 mr-2" />
                 Book Layout
@@ -593,10 +874,7 @@ export default function Dashboard() {
             </div>
           </div>
 
-          <BookLayoutEditor
-            projectId={selectedProjectId}
-            chapters={chapters}
-          />
+          <BookLayoutEditor projectId={selectedProjectId} chapters={chapters} />
         </div>
       </DashboardLayout>
     );
@@ -605,7 +883,7 @@ export default function Dashboard() {
   // ─── Mind Map View ───
   if (view === "mindmap" && selectedProjectId) {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
           {/* Top bar */}
           <div className="flex items-center justify-between flex-wrap gap-4">
@@ -613,7 +891,7 @@ export default function Dashboard() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => setView("record")}
+                onClick={() => navigateView("record")}
               >
                 <ArrowLeft className="w-4 h-4 mr-2" />
                 Back to Record
@@ -627,12 +905,20 @@ export default function Dashboard() {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => setView("record")}>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigateView("record")}
+              >
                 <Mic className="w-4 h-4 mr-2" />
                 Record
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setView("memory")}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigateView("memory")}
+              >
                 <Cloud className="w-4 h-4 mr-2" />
                 Memory Lane
               </Button>
@@ -648,7 +934,7 @@ export default function Dashboard() {
   // ─── Memory Lane View ───
   if (view === "memory" && selectedProjectId) {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
           {/* Top bar */}
           <div className="flex items-center justify-between flex-wrap gap-4">
@@ -656,7 +942,7 @@ export default function Dashboard() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => setView("record")}
+                onClick={() => navigateView("record")}
               >
                 <ArrowLeft className="w-4 h-4 mr-2" />
                 Back to Record
@@ -670,19 +956,30 @@ export default function Dashboard() {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => setView("record")}>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigateView("record")}
+              >
                 <Mic className="w-4 h-4 mr-2" />
                 Record
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setView("mindmap")}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigateView("mindmap")}
+              >
                 <Brain className="w-4 h-4 mr-2" />
                 Mind Map
               </Button>
             </div>
           </div>
 
-          <MemoryLane projectId={selectedProjectId} />
+          <MemoryLane
+            projectId={selectedProjectId}
+            onBusyChange={handleBusyChange}
+          />
         </div>
       </DashboardLayout>
     );
@@ -691,10 +988,30 @@ export default function Dashboard() {
   // ─── Project Trust Center View ───
   if (view === "reliability" && selectedProjectId && selectedProject) {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
-          <div className="flex items-center justify-between gap-4 flex-wrap"><Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button><Button variant="outline" size="sm" onClick={() => setView("export")}><Download className="w-4 h-4 mr-2" />Export & Backup</Button></div>
-          <ProjectTrustCenter project={selectedProject} onUpdated={() => projectsQuery.refetch()} />
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigateView("record")}
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back to Record
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigateView("export")}
+            >
+              <Download className="w-4 h-4 mr-2" />
+              Export & Backup
+            </Button>
+          </div>
+          <ProjectTrustCenter
+            project={selectedProject}
+            onUpdated={() => projectsQuery.refetch()}
+          />
         </div>
       </DashboardLayout>
     );
@@ -703,9 +1020,26 @@ export default function Dashboard() {
   // ─── Family Collaboration View ───
   if (view === "collaborate" && selectedProjectId) {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
-          <div className="flex items-center justify-between gap-4 flex-wrap"><Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button><Button variant="outline" size="sm" onClick={() => setView("sharing")}><Share2 className="w-4 h-4 mr-2" />Private Sharing</Button></div>
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigateView("record")}
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back to Record
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigateView("sharing")}
+            >
+              <Share2 className="w-4 h-4 mr-2" />
+              Private Sharing
+            </Button>
+          </div>
           <CollaborationHub projectId={selectedProjectId} chapters={chapters} />
         </div>
       </DashboardLayout>
@@ -715,10 +1049,32 @@ export default function Dashboard() {
   // ─── Book Production View ───
   if (view === "production" && selectedProjectId && selectedProject) {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
-          <div className="flex items-center justify-between gap-4 flex-wrap"><Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button><Button variant="outline" size="sm" onClick={() => setView("export")}><Download className="w-4 h-4 mr-2" />Export & Backup</Button></div>
-          <BookProductionStudio project={selectedProject} chapters={chapters} onProjectUpdated={() => projectsQuery.refetch()} onChaptersUpdated={refreshChapters} />
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigateView("record")}
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back to Record
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigateView("export")}
+            >
+              <Download className="w-4 h-4 mr-2" />
+              Export & Backup
+            </Button>
+          </div>
+          <BookProductionStudio
+            project={selectedProject}
+            chapters={chapters}
+            onProjectUpdated={() => projectsQuery.refetch()}
+            onChaptersUpdated={refreshChapters}
+          />
           <BookFlipbookPreview project={selectedProject} chapters={chapters} />
         </div>
       </DashboardLayout>
@@ -728,9 +1084,26 @@ export default function Dashboard() {
   // ─── Timeline View ───
   if (view === "timeline" && selectedProjectId) {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
-          <div className="flex items-center justify-between gap-4 flex-wrap"><Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button><Button variant="outline" size="sm" onClick={() => setView("layout")}><Layout className="w-4 h-4 mr-2" />Book Layout</Button></div>
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigateView("record")}
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back to Record
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigateView("layout")}
+            >
+              <Layout className="w-4 h-4 mr-2" />
+              Book Layout
+            </Button>
+          </div>
           <FamilyTimeline projectId={selectedProjectId} chapters={chapters} />
         </div>
       </DashboardLayout>
@@ -740,13 +1113,34 @@ export default function Dashboard() {
   // ─── Export View ───
   if (view === "export" && selectedProjectId && selectedProject) {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
           <div className="flex items-center justify-between gap-4 flex-wrap">
-            <Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button>
-            <Button variant="outline" size="sm" onClick={() => setView("sharing")}><Share2 className="w-4 h-4 mr-2" />Private Sharing</Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigateView("record")}
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back to Record
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigateView("sharing")}
+            >
+              <Share2 className="w-4 h-4 mr-2" />
+              Private Sharing
+            </Button>
           </div>
-          <ExportCenter project={{ id: selectedProject.id, title: selectedProject.title, recipientName: selectedProject.recipientName || null }} chapters={chapters} />
+          <ExportCenter
+            project={{
+              id: selectedProject.id,
+              title: selectedProject.title,
+              recipientName: selectedProject.recipientName || null,
+            }}
+            chapters={chapters}
+          />
         </div>
       </DashboardLayout>
     );
@@ -755,13 +1149,31 @@ export default function Dashboard() {
   // ─── Private Sharing View ───
   if (view === "sharing" && selectedProjectId && selectedProject) {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
           <div className="flex items-center justify-between gap-4 flex-wrap">
-            <Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button>
-            <Button variant="outline" size="sm" onClick={() => setView("export")}><Download className="w-4 h-4 mr-2" />Export & Backup</Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigateView("record")}
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back to Record
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigateView("export")}
+            >
+              <Download className="w-4 h-4 mr-2" />
+              Export & Backup
+            </Button>
           </div>
-          <ShareCenter projectId={selectedProjectId} projectTitle={selectedProject.title} chapters={chapters} />
+          <ShareCenter
+            projectId={selectedProjectId}
+            projectTitle={selectedProject.title}
+            chapters={chapters}
+          />
         </div>
       </DashboardLayout>
     );
@@ -770,11 +1182,25 @@ export default function Dashboard() {
   // ─── People Tags View ───
   if (view === "people" && selectedProjectId) {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
           <div className="flex items-center justify-between gap-4 flex-wrap">
-            <Button variant="ghost" size="sm" onClick={() => setView("record")}><ArrowLeft className="w-4 h-4 mr-2" />Back to Record</Button>
-            <Button variant="outline" size="sm" onClick={() => setView("sharing")}><Share2 className="w-4 h-4 mr-2" />Private Sharing</Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigateView("record")}
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back to Record
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigateView("sharing")}
+            >
+              <Share2 className="w-4 h-4 mr-2" />
+              Private Sharing
+            </Button>
           </div>
           <TagManager projectId={selectedProjectId} chapters={chapters} />
         </div>
@@ -785,14 +1211,14 @@ export default function Dashboard() {
   // ─── Custom Prompts View ───
   if (view === "prompts") {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
           {/* Top bar */}
           <div className="flex items-center gap-4">
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setView("overview")}
+              onClick={() => navigateView("overview")}
             >
               <ArrowLeft className="w-4 h-4 mr-2" />
               All Projects
@@ -808,14 +1234,14 @@ export default function Dashboard() {
   // ─── AI Prompt Generator View ───
   if (view === "ai") {
     return (
-      <DashboardLayout>
+      <DashboardLayout navigationBlocked={recordingBusy}>
         <div className="flex flex-col gap-6 p-4 md:p-8">
           {/* Top bar */}
           <div className="flex items-center gap-4">
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setView("overview")}
+              onClick={() => navigateView("overview")}
             >
               <ArrowLeft className="w-4 h-4 mr-2" />
               All Projects
@@ -830,9 +1256,9 @@ export default function Dashboard() {
 
   // Fallback
   return (
-    <DashboardLayout>
+    <DashboardLayout navigationBlocked={recordingBusy}>
       <div className="p-8">
-        <Button onClick={() => setView("overview")}>
+        <Button onClick={() => navigateView("overview")}>
           <ArrowLeft className="w-4 h-4 mr-2" />
           Back to Overview
         </Button>

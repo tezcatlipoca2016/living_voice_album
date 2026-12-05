@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -9,6 +9,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
 } from "@/components/ui/dialog";
 import {
   Cloud,
@@ -20,197 +21,277 @@ import {
   Brain,
   Mic,
   Square,
-  X,
+  Download,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useMediaRecorder } from "@/hooks/useMediaRecorder";
+import {
+  saveQuickRecording,
+  type QuickRecordingDraft,
+} from "@/lib/quickRecording";
 
 interface MemoryLaneProps {
   projectId: number;
+  onBusyChange?: (busy: boolean) => void;
 }
 
-export function MemoryLane({ projectId }: MemoryLaneProps) {
+function memoryKeywords(value: string | null) {
+  try {
+    const parsed: unknown = JSON.parse(value || "[]");
+    return Array.isArray(parsed)
+      ? parsed
+          .filter((item): item is string => typeof item === "string")
+          .slice(0, 4)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function MemoryLane({ projectId, onBusyChange }: MemoryLaneProps) {
+  const utils = trpc.useUtils();
   const [memoryText, setMemoryText] = useState("");
   const [selectedWord, setSelectedWord] = useState<string | null>(null);
   const [showRecordDialog, setShowRecordDialog] = useState(false);
   const [generatedPrompt, setGeneratedPrompt] = useState<string | null>(null);
-  const [recordingSaved, setRecordingSaved] = useState(false);
-
+  const [saveStatus, setSaveStatus] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
+  const [saveError, setSaveError] = useState("");
+  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
+  const [playbackUrl, setPlaybackUrl] = useState("");
+  const captureContext = useRef<{
+    promptText: string;
+    keyword: string;
+    projectId: number;
+  } | null>(null);
+  const draftRef = useRef<QuickRecordingDraft | null>(null);
+  const savingRef = useRef(false);
   const wordCloudQuery = trpc.wordCloud.get.useQuery({ projectId });
   const memoriesQuery = trpc.memories.list.useQuery({ projectId });
-  const createMemoryMutation = trpc.memories.create.useMutation({
-    onSuccess: (data) => {
-      toast.success("Memory saved! Word cloud updated.");
+  const chaptersQuery = trpc.chapters.list.useQuery({ projectId });
+  const createChapter = trpc.chapters.create.useMutation();
+  const uploadRecording = trpc.chapters.uploadRecording.useMutation();
+
+  const refreshSavedData = () => {
+    void utils.chapters.list.invalidate({ projectId });
+    void utils.wordCloud.get.invalidate({ projectId });
+    void utils.memories.list.invalidate({ projectId });
+    void utils.auth.trialStatus.invalidate();
+  };
+  const createMemory = trpc.memories.create.useMutation({
+    onSuccess: () => {
+      toast.success("Memory saved to your book.");
       setMemoryText("");
-      wordCloudQuery.refetch();
-      memoriesQuery.refetch();
+      refreshSavedData();
     },
-    onError: (err) => toast.error("Failed to save memory: " + err.message),
+    onError: err =>
+      toast.error("Memory not saved. Your text is still here: " + err.message),
   });
-  const deleteMemoryMutation = trpc.memories.delete.useMutation({
+  const deleteMemory = trpc.memories.delete.useMutation({
     onSuccess: () => {
       toast.success("Memory removed");
-      wordCloudQuery.refetch();
-      memoriesQuery.refetch();
+      refreshSavedData();
     },
+    onError: err => toast.error("Could not remove memory: " + err.message),
   });
-  const generateMindMapFromMemoryMutation = trpc.mindMap.generateFromMemory.useMutation({
-    onSuccess: (data) => {
-      toast.success(`Generated ${data.nodes.length} mind map subjects from your memory!`);
+  const generateSubjects = trpc.mindMap.generateFromMemory.useMutation({
+    onSuccess: data => {
+      toast.success(`Generated ${data.nodes.length} mind map subjects.`);
+      void utils.mindMap.list.invalidate({ projectId });
+      void utils.wordCloud.get.invalidate({ projectId });
     },
-    onError: (err) => toast.error("Failed to generate: " + err.message),
+    onError: err => toast.error("Could not generate subjects: " + err.message),
   });
+  const generatePrompt = trpc.wordCloud.generatePrompt.useMutation();
 
-  const generatePromptMutation = trpc.wordCloud.generatePrompt.useMutation({
-    onSuccess: (data) => {
-      setGeneratedPrompt(data.prompt);
-    },
-    onError: (err) => {
-      toast.error("Failed to generate prompt: " + err.message);
-      setSelectedWord(null);
-    },
-  });
-
-  // Recording hook for the click-to-record flow
-  const handleRecordingComplete = useCallback(async (blob: Blob, durationSeconds: number) => {
-    // Convert blob to base64 and upload as a memory-linked recording
+  const saveDraft = async (draft: QuickRecordingDraft) => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaveStatus("saving");
+    setSaveError("");
     try {
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        const base64 = (reader.result as string).split(",")[1];
-        // Save the recording to storage via the memory system
-        // We'll create a memory entry with the transcript text after recording
-        setRecordingSaved(true);
-        toast.success(`Recording saved (${durationSeconds}s)! You can save it as a memory below.`);
-      };
-      reader.readAsDataURL(blob);
+      await saveQuickRecording(draft, {
+        listChapters: () =>
+          utils.chapters.list.fetch({ projectId: draft.projectId }),
+        createChapter: input => createChapter.mutateAsync(input),
+        uploadRecording: input => uploadRecording.mutateAsync(input),
+      });
+      setSaveStatus("saved");
+      toast.success("Your voice story is saved to your book.");
+      refreshSavedData();
     } catch (err) {
-      toast.error("Failed to process recording.");
+      const message =
+        err instanceof Error ? err.message : "The connection failed.";
+      setSaveStatus("error");
+      setSaveError(message);
+      toast.error(
+        "Recording not saved yet. Retry or download your audio before leaving."
+      );
+    } finally {
+      savingRef.current = false;
     }
-  }, []);
+  };
 
   const recorder = useMediaRecorder({
     mediaType: "audio",
-    onRecordingComplete: handleRecordingComplete,
+    onRecordingComplete: async (blob, durationSeconds) => {
+      const target = captureContext.current;
+      if (!target) return;
+      const draft = { ...target, blob, durationSeconds };
+      draftRef.current = draft;
+      setRecordedBlob(blob);
+      await saveDraft(draft);
+    },
   });
+  const capturing = [
+    "starting",
+    "recording",
+    "stopping",
+    "processing",
+  ].includes(recorder.state);
+  const unsaved = Boolean(recordedBlob && saveStatus !== "saved");
+  const busy =
+    capturing || saveStatus === "saving" || unsaved || createMemory.isPending;
 
-  const words = wordCloudQuery.data?.words ?? [];
-  const memories = memoriesQuery.data ?? [];
-
-  // Font size calculation based on count
-  const maxCount = Math.max(...words.map(w => w.count), 1);
-  const minCount = Math.min(...words.map(w => w.count), 1);
-  const fontSizeFor = (count: number) => {
-    if (maxCount === minCount) return 18;
-    const ratio = (count - minCount) / (maxCount - minCount);
-    return Math.round(12 + ratio * 36); // 12px to 48px
-  };
-
-  // Color based on count
-  const colorFor = (count: number) => {
-    const ratio = maxCount === minCount ? 0.5 : (count - minCount) / (maxCount - minCount);
-    if (ratio > 0.66) return "text-primary";
-    if (ratio > 0.33) return "text-primary/70";
-    return "text-muted-foreground";
-  };
-
-  const handleSaveMemory = () => {
-    if (memoryText.trim().length < 10) {
-      toast.error("Please write at least a sentence (10+ characters).");
+  useEffect(() => {
+    if (!recordedBlob) {
+      setPlaybackUrl("");
       return;
     }
-    createMemoryMutation.mutate({
-      projectId,
-      text: memoryText.trim(),
-      sourceType: "written",
-    });
-  };
+    const url = URL.createObjectURL(recordedBlob);
+    setPlaybackUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [recordedBlob]);
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
+  useEffect(() => {
+    if (!busy) return;
+    const preventLoss = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", preventLoss);
+    return () => window.removeEventListener("beforeunload", preventLoss);
+  }, [busy]);
 
-  const handleGenerateMindMap = () => {
-    if (memoryText.trim().length < 10) {
-      toast.error("Write a memory first to generate mind map subjects.");
+  const resetCapture = () => {
+    recorder.resetRecording();
+    captureContext.current = null;
+    draftRef.current = null;
+    setRecordedBlob(null);
+    setSaveStatus("idle");
+    setSaveError("");
+  };
+  const closeDialog = () => {
+    if (capturing || saveStatus === "saving") {
+      toast.info("Stop and finish saving your recording first.");
       return;
     }
-    generateMindMapFromMemoryMutation.mutate({
-      projectId,
-      memoryText: memoryText.trim(),
-    });
-  };
-
-  const handleWordClick = (word: string) => {
-    setSelectedWord(word);
-    setGeneratedPrompt(null);
-    setShowRecordDialog(true);
-    setRecordingSaved(false);
-    generatePromptMutation.mutate({ projectId, keyword: word });
-  };
-
-  const handleStartRecording = async () => {
-    setRecordingSaved(false);
-    await recorder.startRecording();
-  };
-
-  const handleStopRecording = () => {
-    recorder.stopRecording();
-  };
-
-  const handleCloseDialog = () => {
-    if (recorder.state === "recording") {
-      recorder.stopRecording();
+    if (unsaved) {
+      toast.info("Retry saving, download, or choose Discard before closing.");
+      return;
     }
+    resetCapture();
     setShowRecordDialog(false);
     setSelectedWord(null);
     setGeneratedPrompt(null);
-    setRecordingSaved(false);
   };
-
-  const formatTime = (seconds: number) => {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return `${m}:${s.toString().padStart(2, "0")}`;
+  const openTopic = async (word: string) => {
+    resetCapture();
+    setSelectedWord(word);
+    setGeneratedPrompt(null);
+    setShowRecordDialog(true);
+    try {
+      const result = await generatePrompt.mutateAsync({
+        projectId,
+        keyword: word,
+      });
+      setGeneratedPrompt(result.prompt);
+    } catch {
+      setGeneratedPrompt(
+        `What do you remember most about ${word}? Tell us who was there and how it felt.`
+      );
+      toast.info(
+        "AI is unavailable, so here is a simple question to get you started."
+      );
+    }
   };
+  const startRecording = async () => {
+    if (!generatedPrompt || capturing || savingRef.current) return;
+    captureContext.current = {
+      projectId,
+      promptText: generatedPrompt,
+      keyword: selectedWord || "Memory",
+    };
+    await recorder.startRecording();
+  };
+  const words = wordCloudQuery.data?.words ?? [];
+  const memories = memoriesQuery.data ?? [];
+  const recordings = (chaptersQuery.data ?? []).filter(
+    chapter => chapter.mediaUrl
+  );
+  const maxCount = Math.max(1, ...words.map(word => word.count));
+  const fontSizeFor = (count: number) =>
+    Math.round(16 + (count / maxCount) * 28);
+  const formatTime = (seconds: number) =>
+    `${Math.floor(seconds / 60)}:${(seconds % 60).toString().padStart(2, "0")}`;
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Header */}
       <div>
-        <h2 className="font-display text-2xl font-semibold text-foreground flex items-center gap-2">
+        <h2 className="font-display text-2xl font-semibold flex items-center gap-2">
           <Cloud className="w-6 h-6 text-primary" />
           Memory Lane
         </h2>
         <p className="text-sm text-muted-foreground mt-1">
-          Write memories and watch the word cloud grow. Click any word to generate an AI interview prompt and start recording instantly.
+          Write memories and watch the word cloud grow. Choose any word to tell
+          a new voice story.
         </p>
       </div>
-
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Memory Writer */}
         <div className="space-y-4">
           <Card className="p-6">
-            <div className="flex items-center gap-2 mb-4">
+            <h3 className="font-display text-lg font-semibold flex items-center gap-2 mb-3">
               <PenLine className="w-5 h-5 text-primary" />
-              <h3 className="font-display text-lg font-semibold">Write a Memory</h3>
-            </div>
+              Write a Memory
+            </h3>
             <p className="text-sm text-muted-foreground mb-3">
-              Share any memory, story, or thought. AI will extract keywords to grow the word cloud and can suggest mind map subjects.
+              Share a story, place, or thought. Saving adds it to your book and
+              grows the word cloud.
             </p>
             <Textarea
+              aria-label="Write a memory"
               value={memoryText}
-              onChange={(e) => setMemoryText(e.target.value)}
-              placeholder="I remember when Grandma would take us to the zoo every summer. She always packed sandwiches and we'd watch the elephants for hours..."
+              onChange={event => setMemoryText(event.target.value)}
+              disabled={createMemory.isPending}
+              placeholder="I remember when Grandma would take us to the zoo every summer..."
               className="min-h-[160px] text-base"
               maxLength={5000}
             />
-            <div className="flex items-center justify-between mt-2">
-              <span className="text-xs text-muted-foreground">{memoryText.length}/5000</span>
+            <div className="flex items-center justify-between flex-wrap gap-2 mt-3">
+              <span className="text-xs text-muted-foreground">
+                {memoryText.length}/5000
+              </span>
               <div className="flex gap-2">
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={handleGenerateMindMap}
-                  disabled={generateMindMapFromMemoryMutation.isPending || memoryText.trim().length < 10}
+                  disabled={
+                    generateSubjects.isPending ||
+                    createMemory.isPending ||
+                    memoryText.trim().length < 10
+                  }
+                  onClick={() =>
+                    generateSubjects.mutate({
+                      projectId,
+                      memoryText: memoryText.trim(),
+                    })
+                  }
                 >
-                  {generateMindMapFromMemoryMutation.isPending ? (
+                  {generateSubjects.isPending ? (
                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                   ) : (
                     <Brain className="w-4 h-4 mr-2" />
@@ -219,60 +300,92 @@ export function MemoryLane({ projectId }: MemoryLaneProps) {
                 </Button>
                 <Button
                   size="sm"
-                  onClick={handleSaveMemory}
-                  disabled={createMemoryMutation.isPending || memoryText.trim().length < 10}
+                  disabled={
+                    createMemory.isPending || memoryText.trim().length < 1
+                  }
+                  onClick={() =>
+                    createMemory.mutate({
+                      projectId,
+                      text: memoryText.trim(),
+                      sourceType: "written",
+                    })
+                  }
                 >
-                  {createMemoryMutation.isPending ? (
+                  {createMemory.isPending ? (
                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                   ) : (
                     <Sparkles className="w-4 h-4 mr-2" />
                   )}
-                  Save Memory
+                  {createMemory.isPending ? "Saving..." : "Save Memory"}
                 </Button>
               </div>
             </div>
+            {createMemory.error && (
+              <p role="alert" className="text-sm text-destructive mt-3">
+                Not saved: {createMemory.error.message}. Your text has been kept
+                here; try again.
+              </p>
+            )}
           </Card>
-
-          {/* Recent memories list */}
           <Card className="p-6">
             <h3 className="font-display text-lg font-semibold mb-3 flex items-center gap-2">
               <Clock className="w-5 h-5 text-primary" />
               Saved Memories ({memories.length})
             </h3>
-            {memories.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-4 text-center">
-                No memories yet. Write one above to get started.
+            {memoriesQuery.isLoading ? (
+              <p className="text-sm text-muted-foreground">
+                Loading memories...
+              </p>
+            ) : memoriesQuery.error ? (
+              <Button variant="outline" onClick={() => memoriesQuery.refetch()}>
+                Could not load memories — Retry
+              </Button>
+            ) : !memories.length ? (
+              <p className="text-sm text-muted-foreground py-4">
+                No written memories yet. Write one above to get started.
               </p>
             ) : (
-              <div className="space-y-3 max-h-[300px] overflow-y-auto">
-                {memories.map((mem) => (
-                  <div key={mem.id} className="group p-3 rounded-lg border border-border hover:border-primary/30 transition-all">
+              <div className="space-y-3 max-h-[340px] overflow-y-auto">
+                {memories.map(memory => (
+                  <div
+                    key={memory.id}
+                    className="p-3 rounded-lg border border-border"
+                  >
                     <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm text-foreground line-clamp-3 flex-1">{mem.text}</p>
+                      <p className="text-sm flex-1 whitespace-pre-wrap">
+                        {memory.text}
+                      </p>
                       <button
-                        onClick={() => deleteMemoryMutation.mutate({ id: mem.id })}
-                        className="p-1 rounded text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                        aria-label="Delete memory"
+                        disabled={deleteMemory.isPending}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              "Remove this written memory from your book?"
+                            )
+                          )
+                            deleteMemory.mutate({ id: memory.id });
+                        }}
+                        className="p-2 rounded text-muted-foreground hover:text-destructive focus-visible:ring-2 focus-visible:ring-primary"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
-                    <div className="flex items-center gap-2 mt-2">
-                      <Badge variant="outline" className="text-[10px]">{mem.sourceType}</Badge>
+                    <div className="flex items-center flex-wrap gap-2 mt-2">
+                      <Badge variant="outline" className="text-[10px]">
+                        {memory.sourceType}
+                      </Badge>
                       <span className="text-[10px] text-muted-foreground">
-                        {new Date(mem.createdAt).toLocaleDateString()}
+                        {new Date(memory.createdAt).toLocaleDateString()}
                       </span>
-                      {mem.keywords && (
-                        <div className="flex flex-wrap gap-1">
-                          {(() => {
-                            try { return JSON.parse(mem.keywords); }
-                            catch { return []; }
-                          })().slice(0, 4).map((kw: string, i: number) => (
-                            <span key={i} className="text-[10px] text-primary/70 bg-primary/5 px-1.5 py-0.5 rounded">
-                              {kw}
-                            </span>
-                          ))}
-                        </div>
-                      )}
+                      {memoryKeywords(memory.keywords).map((keyword, index) => (
+                        <span
+                          key={index}
+                          className="text-[10px] text-primary bg-primary/5 px-1.5 py-0.5 rounded"
+                        >
+                          {keyword}
+                        </span>
+                      ))}
                     </div>
                   </div>
                 ))}
@@ -280,178 +393,258 @@ export function MemoryLane({ projectId }: MemoryLaneProps) {
             )}
           </Card>
         </div>
-
-        {/* Word Cloud */}
-        <div>
-          <Card className="p-6 min-h-[500px]">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <Cloud className="w-5 h-5 text-primary" />
-                <h3 className="font-display text-lg font-semibold">Memory Word Cloud</h3>
-              </div>
-              {wordCloudQuery.data && (
-                <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                  <span>{wordCloudQuery.data.totalMemories} memories</span>
-                  <span>•</span>
-                  <span>{wordCloudQuery.data.totalNodes} subjects</span>
-                </div>
-              )}
-            </div>
-
+        <div className="space-y-4">
+          <Card className="p-6 min-h-[300px]">
+            <h3 className="font-display text-lg font-semibold flex items-center gap-2 mb-4">
+              <Cloud className="w-5 h-5 text-primary" />
+              Memory Word Cloud
+            </h3>
             {wordCloudQuery.isLoading ? (
-              <div className="flex items-center justify-center py-20">
-                <Loader2 className="w-6 h-6 animate-spin text-primary" />
-              </div>
-            ) : words.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-20">
-                <Cloud className="w-12 h-12 text-primary/30 mb-3" />
-                <p className="text-sm text-muted-foreground text-center max-w-xs">
-                  The word cloud grows as you save memories and generate photo subjects. Words that appear more often grow larger.
-                </p>
-              </div>
+              <Loader2
+                aria-label="Loading word cloud"
+                className="w-6 h-6 animate-spin text-primary mx-auto my-12"
+              />
+            ) : wordCloudQuery.error ? (
+              <Button
+                variant="outline"
+                onClick={() => wordCloudQuery.refetch()}
+              >
+                Could not load word cloud — Retry
+              </Button>
+            ) : !words.length ? (
+              <p className="text-sm text-muted-foreground py-12 text-center">
+                The word cloud grows as you save memories and generate photo
+                subjects.
+              </p>
             ) : (
               <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 py-4">
-                {words.map((word, i) => (
-                  <span
-                    key={i}
-                    className={`font-display font-medium cursor-pointer hover:underline transition-all ${colorFor(word.count)}`}
+                {words.map(word => (
+                  <button
+                    key={word.text}
+                    type="button"
+                    disabled={busy || generatePrompt.isPending}
+                    className="font-display font-medium text-primary hover:underline rounded focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
                     style={{ fontSize: `${fontSizeFor(word.count)}px` }}
-                    title={`Click to record a story about "${word.text}" (${word.count} occurrence${word.count > 1 ? "s" : ""})`}
-                    onClick={() => handleWordClick(word.text)}
+                    title={`Record a story about ${word.text}`}
+                    onClick={() => void openTopic(word.text)}
                   >
                     {word.text}
-                  </span>
+                  </button>
                 ))}
               </div>
             )}
-
-            {words.length > 0 && (
-              <p className="text-xs text-muted-foreground text-center mt-4 pt-4 border-t border-border">
-                Click any word to generate an AI interview prompt and start recording a story about it.
+            <p className="text-xs text-muted-foreground text-center mt-4 pt-4 border-t border-border">
+              Choose a word for an interview question and a short recording.
+            </p>
+          </Card>
+          <Card className="p-6">
+            <h3 className="font-display text-lg font-semibold flex items-center gap-2 mb-3">
+              <Mic className="w-5 h-5 text-primary" />
+              Saved Voice Stories ({recordings.length})
+            </h3>
+            {chaptersQuery.isLoading ? (
+              <p className="text-sm text-muted-foreground">
+                Loading voice stories...
               </p>
+            ) : chaptersQuery.error ? (
+              <Button variant="outline" onClick={() => chaptersQuery.refetch()}>
+                Could not load recordings — Retry
+              </Button>
+            ) : !recordings.length ? (
+              <p className="text-sm text-muted-foreground">
+                Your saved recordings will appear here and in the recording
+                dashboard.
+              </p>
+            ) : (
+              <div className="space-y-4 max-h-[360px] overflow-y-auto">
+                {recordings.map(chapter => (
+                  <div
+                    key={chapter.id}
+                    className="rounded-lg border border-border p-3 space-y-2"
+                  >
+                    <p className="text-sm font-medium">
+                      {chapter.chapterTitle || chapter.promptText}
+                    </p>
+                    {chapter.mediaType === "video" ? (
+                      <video
+                        controls
+                        preload="metadata"
+                        className="w-full rounded-lg"
+                        src={chapter.mediaUrl!}
+                      />
+                    ) : (
+                      <audio
+                        aria-label={chapter.chapterTitle || "Saved voice story"}
+                        controls
+                        preload="metadata"
+                        className="w-full"
+                        src={chapter.mediaUrl!}
+                      />
+                    )}
+                    {chapter.transcript && (
+                      <p className="text-xs text-muted-foreground line-clamp-3">
+                        {chapter.transcript}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
           </Card>
         </div>
       </div>
-
-      {/* Click-to-Record Dialog */}
-      <Dialog open={showRecordDialog} onOpenChange={(open) => { if (!open) handleCloseDialog(); }}>
-        <DialogContent className="sm:max-w-lg">
+      <Dialog
+        open={showRecordDialog}
+        onOpenChange={open => {
+          if (!open) closeDialog();
+        }}
+      >
+        <DialogContent
+          className="sm:max-w-lg"
+          onInteractOutside={event => {
+            if (busy) event.preventDefault();
+          }}
+        >
           <DialogHeader>
             <DialogTitle className="font-display text-xl flex items-center gap-2">
               <Mic className="w-5 h-5 text-primary" />
               Record a Story
             </DialogTitle>
+            <DialogDescription>
+              Stop recording to save this story to your legacy book.
+            </DialogDescription>
           </DialogHeader>
-
           <div className="flex flex-col gap-4 py-2">
-            {/* Selected word badge */}
             <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">Memory topic:</span>
-              <Badge className="text-sm bg-primary/10 text-primary border-primary/20">
-                {selectedWord}
-              </Badge>
+              <span className="text-sm text-muted-foreground">
+                Memory topic:
+              </span>
+              <Badge variant="secondary">{selectedWord}</Badge>
             </div>
-
-            {/* AI-generated prompt */}
             <div className="p-4 rounded-xl bg-secondary/30 border border-border">
-              <div className="flex items-center gap-2 mb-2">
-                <Sparkles className="w-4 h-4 text-primary" />
-                <span className="text-xs font-semibold text-primary uppercase tracking-wide">AI Interview Prompt</span>
-              </div>
-              {generatePromptMutation.isPending ? (
-                <div className="flex items-center gap-2 py-2">
-                  <Loader2 className="w-4 h-4 animate-spin text-primary" />
-                  <span className="text-sm text-muted-foreground">Generating your personalized prompt...</span>
-                </div>
-              ) : generatedPrompt ? (
-                <p className="text-base text-foreground leading-relaxed font-medium">
-                  {generatedPrompt}
+              <p className="text-xs font-semibold text-primary uppercase tracking-wide mb-2">
+                Interview Prompt
+              </p>
+              {generatePrompt.isPending ? (
+                <p className="text-sm text-muted-foreground flex gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Preparing your question...
                 </p>
               ) : (
-                <p className="text-sm text-muted-foreground">Prompt will appear here...</p>
+                <p className="text-base leading-relaxed font-medium">
+                  {generatedPrompt}
+                </p>
               )}
             </div>
-
-            {/* Recording controls */}
-            <div className="flex flex-col items-center gap-3 py-2">
-              {recorder.state === "idle" && (
-                <>
-                  <Button
-                    size="lg"
-                    onClick={handleStartRecording}
-                    disabled={generatePromptMutation.isPending}
-                    className="text-base rounded-xl px-8 py-6"
-                  >
-                    <Mic className="w-6 h-6 mr-3" />
-                    Press to Start Talking
-                  </Button>
-                  <p className="text-xs text-muted-foreground text-center">
-                    {generatePromptMutation.isPending
-                      ? "Wait for your AI prompt to generate first..."
-                      : "Tap the button and start telling your story about this memory."}
-                  </p>
-                </>
+            <div
+              className="flex flex-col items-center gap-3 py-2"
+              aria-live="polite"
+            >
+              {!recordedBlob && !capturing && (
+                <Button
+                  size="lg"
+                  onClick={startRecording}
+                  disabled={!generatedPrompt || generatePrompt.isPending}
+                  className="text-base rounded-xl px-8 py-6"
+                >
+                  <Mic className="w-6 h-6 mr-3" />
+                  Press to Start Talking
+                </Button>
               )}
-
               {recorder.state === "recording" && (
                 <>
-                  <div className="flex items-center gap-3 text-primary">
-                    <span className="w-3 h-3 rounded-full bg-red-500 animate-pulse" />
-                    <span className="font-display text-2xl font-semibold tabular-nums">
-                      {formatTime(recorder.durationSeconds)}
-                    </span>
-                  </div>
+                  <span className="font-display text-2xl tabular-nums text-primary">
+                    {formatTime(recorder.durationSeconds)}
+                  </span>
                   <Button
                     size="lg"
                     variant="destructive"
-                    onClick={handleStopRecording}
-                    className="text-base rounded-xl px-8 py-6"
+                    onClick={recorder.stopRecording}
                   >
-                    <Square className="w-6 h-6 mr-3" />
-                    Stop Recording
+                    <Square className="w-5 h-5 mr-2" />
+                    Stop & Save Recording
                   </Button>
                 </>
               )}
-
-              {recorder.state === "stopped" && (
+              {capturing && recorder.state !== "recording" && (
+                <p className="flex items-center gap-2 text-sm">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Preparing recording...
+                </p>
+              )}
+              {saveStatus === "saving" && (
+                <p className="flex items-center gap-2 text-sm">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Saving your voice story. Keep this window open...
+                </p>
+              )}
+              {playbackUrl && (
+                <audio
+                  aria-label="Your latest recording"
+                  controls
+                  src={playbackUrl}
+                  className="w-full"
+                />
+              )}
+              {saveStatus === "saved" && (
                 <>
-                  <div className="flex items-center gap-2 text-primary">
-                    <span className="text-sm font-semibold">Recording complete!</span>
-                    <span className="text-sm text-muted-foreground">
-                      ({formatTime(recorder.durationSeconds)})
-                    </span>
-                  </div>
-                  {recordingSaved && (
-                    <p className="text-xs text-muted-foreground text-center max-w-xs">
-                      Your recording has been captured. Save it as a memory to add it to your word cloud and legacy book.
-                    </p>
-                  )}
+                  <p className="text-sm font-semibold text-primary">
+                    Saved to your book.
+                  </p>
                   <div className="flex gap-2">
+                    <Button variant="outline" onClick={resetCapture}>
+                      Record Another Story
+                    </Button>
+                    <Button onClick={closeDialog}>Done</Button>
+                  </div>
+                </>
+              )}
+              {saveStatus === "error" && (
+                <div className="space-y-3 w-full">
+                  <p role="alert" className="text-sm text-destructive">
+                    Not saved yet: {saveError}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Your audio is still available in this window. Retry, or
+                    download a backup before leaving.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
                     <Button
-                      variant="outline"
                       onClick={() => {
-                        // Reset to allow re-recording
-                        setRecordingSaved(false);
+                        if (draftRef.current) void saveDraft(draftRef.current);
                       }}
                     >
-                      <Mic className="w-4 h-4 mr-2" />
-                      Record Again
+                      Retry Saving
                     </Button>
-                    <Button onClick={handleCloseDialog}>
-                      Done
+                    <Button variant="outline" asChild>
+                      <a
+                        href={playbackUrl}
+                        download={`memory-recording.${recordedBlob?.type.includes("mp4") ? "m4a" : recordedBlob?.type.includes("ogg") ? "ogg" : "webm"}`}
+                      >
+                        <Download className="w-4 h-4 mr-2" />
+                        Download Audio
+                      </a>
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            "Discard this unsaved recording? Download it first if you want to keep it."
+                          )
+                        )
+                          resetCapture();
+                      }}
+                    >
+                      Discard
                     </Button>
                   </div>
-                </>
-              )}
-
-              {recorder.state === "error" && (
-                <div className="text-center py-2">
-                  <p className="text-sm text-destructive mb-3">{recorder.error}</p>
-                  <Button variant="outline" onClick={handleStartRecording}>
-                    Try Again
-                  </Button>
                 </div>
+              )}
+              {recorder.state === "error" && (
+                <p role="alert" className="text-sm text-destructive">
+                  {recorder.error}
+                </p>
               )}
             </div>
           </div>

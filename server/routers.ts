@@ -43,10 +43,12 @@ import {
   updatePageElement,
   deletePageElement,
   getMemoriesByProjectId,
+  getMemoryById,
   createMemory,
   updateMemory,
   deleteMemory,
   getMindMapNodesByProjectId,
+  getMindMapNodeById,
   createMindMapNode,
   updateMindMapNode,
   deleteMindMapNode,
@@ -95,6 +97,23 @@ import { sdk } from "./_core/sdk";
 import { hashPassword, verifyPassword } from "./passwords";
 import QRCode from "qrcode";
 import { nanoid } from "nanoid";
+import { decodeRecording, fallbackKeywords, parseKeywords, MAX_RECORDING_BASE64_LENGTH, MAX_RECORDING_DURATION_SECONDS } from "./recordingValidation";
+
+function absoluteMediaUrl(url: string, req: { protocol: string; headers: { host?: string } }) {
+  return new URL(url, `${req.protocol}://${req.headers.host}`).toString();
+}
+
+function optionalError(error: unknown, fallback: string) {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+function storedKeywords(keywords: string | null) {
+  try {
+    return parseKeywords(JSON.parse(keywords || "[]"));
+  } catch {
+    return [];
+  }
+}
 
 async function assertEntryAllowance(user: { id: number; role: "user" | "admin"; entryAllowance: number; accountStatus: "trial" | "active" | "upgrade_required" | "expired" }) {
   if (user.role === "admin") return { entriesUsed: 0, entriesRemaining: Number.POSITIVE_INFINITY };
@@ -528,10 +547,10 @@ Return the questions as a JSON object with this exact structure:
     uploadRecording: protectedProcedure
       .input(z.object({
         chapterId: z.number(),
-        mediaData: z.string(), // base64-encoded audio/video data
+        mediaData: z.string().min(1).max(MAX_RECORDING_BASE64_LENGTH),
         mediaType: z.enum(["audio", "video"]),
-        contentType: z.string(),
-        durationSeconds: z.number().int().optional(),
+        contentType: z.string().min(1).max(200),
+        durationSeconds: z.number().int().positive().max(MAX_RECORDING_DURATION_SECONDS).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
         const chapter = await getChapterById(input.chapterId);
@@ -539,57 +558,84 @@ Return the questions as a JSON object with this exact structure:
 
         const project = await getProjectById(chapter.projectId, ctx.user.id);
         if (!project) throw new Error("Not authorized");
+        const { buffer, contentType, extension } = decodeRecording(input);
         if (!chapter.mediaUrl) await assertEntryAllowance(ctx.user);
 
-        const buffer = Buffer.from(input.mediaData, "base64");
-        const ext = input.mediaType === "video" ? "mp4" : "mp3";
         const { key, url } = await storagePut(
-          `projects/${chapter.projectId}/chapters/${chapter.id}/recording.${ext}`,
+          `projects/${chapter.projectId}/chapters/${chapter.id}/recording.${extension}`,
           buffer,
-          input.contentType,
+          contentType,
         );
 
-        // Generate QR code as SVG pointing to the media URL
-        const fullMediaUrl = `${ctx.req.protocol}://${ctx.req.headers.host}${url}`;
-        const qrSvg = await generateQrSvg(fullMediaUrl);
-        const qrBuffer = Buffer.from(qrSvg, "utf-8");
-        const { key: qrKey, url: qrUrl } = await storagePut(
-          `projects/${chapter.projectId}/chapters/${chapter.id}/qrcode.svg`,
-          qrBuffer,
-          "image/svg+xml",
-        );
-
-        const updated = await updateChapter(chapter.id, {
+        // Commit the recording first: QR/transcription services must never lose a story.
+        let updated = await updateChapter(chapter.id, {
           mediaUrl: url,
           mediaKey: key,
           mediaType: input.mediaType,
-          durationSeconds: input.durationSeconds,
-          qrCodeUrl: qrUrl,
-          qrCodeKey: qrKey,
+          durationSeconds: input.durationSeconds ?? null,
+          qrCodeUrl: null,
+          qrCodeKey: null,
+          // A replacement must not keep the previous recording's transcript.
+          transcript: chapter.mediaUrl ? null : chapter.transcript,
+          transcriptLanguage: chapter.mediaUrl ? null : chapter.transcriptLanguage,
           status: chapter.photoUrl ? "complete" : "audio_only",
         });
+        if (!updated) throw new Error("Recording uploaded but could not be saved to this chapter. Please retry.");
 
-        // Auto-transcribe audio recordings using Whisper API
+        let qrCodeError: string | null = null;
+        let transcriptionError: string | null = null;
+        let transcriptionStatus: "complete" | "failed" | "not_requested" = "not_requested";
+        try {
+          const qrSvg = await generateQrSvg(absoluteMediaUrl(url, ctx.req));
+          const { key: qrKey, url: qrUrl } = await storagePut(
+            `projects/${chapter.projectId}/chapters/${chapter.id}/qrcode.svg`,
+            Buffer.from(qrSvg, "utf-8"),
+            "image/svg+xml",
+          );
+          const withQr = await updateChapter(chapter.id, { qrCodeUrl: qrUrl, qrCodeKey: qrKey });
+          if (!withQr) throw new Error("QR code could not be saved");
+          updated = withQr;
+        } catch (err) {
+          qrCodeError = optionalError(err, "QR code generation failed");
+          console.error("[Recording QR] Failed for chapter", chapter.id, err);
+        }
+
+        // Preserve automatic audio transcription, but it is optional and independently retryable.
         if (input.mediaType === "audio") {
           try {
-            const fullUrl = `${ctx.req.protocol}://${ctx.req.headers.host}${url}`;
+            if (buffer.length > 16 * 1024 * 1024) {
+              throw new Error("Recording saved, but transcription supports files up to 16 MB");
+            }
+            const fullUrl = await storageGetSignedUrl(key);
             const transcriptResult = await transcribeAudio({
               audioUrl: fullUrl,
               language: "en",
               prompt: "Transcribe this family story recording",
             });
-            if ("text" in transcriptResult && transcriptResult.text) {
-              await updateChapter(chapter.id, {
-                transcript: transcriptResult.text,
-                transcriptLanguage: transcriptResult.language,
-              });
-            }
+            if ("error" in transcriptResult) throw new Error(transcriptResult.error);
+            if (!transcriptResult.text?.trim()) throw new Error("Transcription returned no text");
+            const withTranscript = await updateChapter(chapter.id, {
+              transcript: transcriptResult.text,
+              transcriptLanguage: transcriptResult.language,
+            });
+            if (!withTranscript) throw new Error("Transcript could not be saved");
+            updated = withTranscript;
+            transcriptionStatus = "complete";
           } catch (err) {
+            transcriptionStatus = "failed";
+            transcriptionError = optionalError(err, "Transcription failed");
             console.error("[Transcription] Failed for chapter", chapter.id, err);
           }
         }
 
-        return updated;
+        return {
+          ...updated,
+          recordingSaved: true as const,
+          qrCodeStatus: qrCodeError ? "failed" as const : "complete" as const,
+          qrCodeError,
+          transcriptionStatus,
+          transcriptionError,
+        };
       }),
 
     transcribe: protectedProcedure
@@ -601,7 +647,9 @@ Return the questions as a JSON object with this exact structure:
         if (!project) throw new Error("Not authorized");
         if (!chapter.mediaUrl) throw new Error("No recording found for this chapter");
 
-        const fullUrl = `${ctx.req.protocol}://${ctx.req.headers.host}${chapter.mediaUrl}`;
+        const fullUrl = chapter.mediaKey
+          ? await storageGetSignedUrl(chapter.mediaKey)
+          : absoluteMediaUrl(chapter.mediaUrl, ctx.req);
         const result = await transcribeAudio({
           audioUrl: fullUrl,
           language: "en",
@@ -611,11 +659,13 @@ Return the questions as a JSON object with this exact structure:
         if ("error" in result) {
           throw new Error(result.error);
         }
+        if (!result.text?.trim()) throw new Error("Transcription returned no text");
 
         const updated = await updateChapter(chapter.id, {
           transcript: result.text,
           transcriptLanguage: result.language,
         });
+        if (!updated) throw new Error("Transcript could not be saved. Please retry.");
 
         return updated;
       }),
@@ -1158,17 +1208,38 @@ Return the result as a JSON object with this exact structure:
     create: protectedProcedure
       .input(z.object({
         projectId: z.number(),
-        text: z.string().min(1).max(5000),
+        text: z.string().trim().min(1).max(5000),
         sourceType: z.enum(["written", "photo", "audio", "video"]).optional(),
         sourceChapterId: z.number().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
         const project = await getProjectById(input.projectId, ctx.user.id);
         if (!project) throw new Error("Project not found");
-        await assertEntryAllowance(ctx.user);
+        const sourceType = input.sourceType || "written";
+        if (input.sourceChapterId !== undefined || sourceType !== "written") {
+          const source = input.sourceChapterId !== undefined ? await getChapterById(input.sourceChapterId) : undefined;
+          if (!source || source.projectId !== input.projectId) throw new Error("Source chapter does not belong to this project");
+          if (sourceType === "photo" && !source.photoUrl) throw new Error("Source chapter has no photo");
+          if ((sourceType === "audio" || sourceType === "video") && (!source.mediaUrl || source.mediaType !== sourceType)) {
+            throw new Error("Source chapter has no matching recording");
+          }
+        }
+        // Derived memories reference an existing asset; only original written stories add an entry.
+        if (sourceType === "written") await assertEntryAllowance(ctx.user);
 
-        // Use AI to extract keywords from the memory text for the word cloud
-        let keywords: string[] = [];
+        // Save immediately with useful local keywords. AI enrichment is strictly optional.
+        let keywords = fallbackKeywords(input.text);
+        let memory = await createMemory({
+          projectId: input.projectId,
+          userId: ctx.user.id,
+          text: input.text,
+          keywords: JSON.stringify(keywords),
+          sourceType,
+          sourceChapterId: input.sourceChapterId,
+        });
+        if (!memory) throw new Error("Memory could not be saved. Please try again.");
+        let keywordSource: "ai" | "fallback" = "fallback";
+        let keywordError: string | null = null;
         try {
           const response = await invokeLLM({
             messages: [
@@ -1196,29 +1267,29 @@ Return the result as a JSON object with this exact structure:
           });
           const rawContent = response.choices[0]?.message?.content;
           const content = typeof rawContent === "string" ? rawContent : "";
-          if (content) {
-            const parsed = JSON.parse(content);
-            keywords = parsed.keywords || [];
-          }
+          const parsed = JSON.parse(content);
+          const aiKeywords = parseKeywords(parsed?.keywords);
+          if (!aiKeywords.length) throw new Error("AI keyword extraction returned no usable keywords");
+          const enriched = await updateMemory(memory.id, { keywords: JSON.stringify(aiKeywords) });
+          if (!enriched) throw new Error("AI keywords could not be saved");
+          memory = enriched;
+          keywords = aiKeywords;
+          keywordSource = "ai";
         } catch (err) {
+          keywordError = optionalError(err, "AI keyword extraction failed");
           console.error("[Memory Keywords] AI extraction failed:", err);
         }
 
-        const memory = await createMemory({
-          projectId: input.projectId,
-          userId: ctx.user.id,
-          text: input.text,
-          keywords: JSON.stringify(keywords),
-          sourceType: input.sourceType || "written",
-          sourceChapterId: input.sourceChapterId,
-        });
-
-        return { memory, keywords };
+        return { memory, keywords, keywordSource, keywordError };
       }),
 
     delete: protectedProcedure
       .input(z.object({ id: z.number() }))
       .mutation(async ({ ctx, input }) => {
+        const memory = await getMemoryById(input.id);
+        if (!memory) throw new Error("Memory not found");
+        const project = await getProjectById(memory.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
         await deleteMemory(input.id);
         return { success: true } as const;
       }),
@@ -1244,8 +1315,10 @@ Return the result as a JSON object with this exact structure:
       .mutation(async ({ ctx, input }) => {
         const project = await getProjectById(input.projectId, ctx.user.id);
         if (!project) throw new Error("Project not found");
+        const chapter = await getChapterById(input.chapterId);
+        if (!chapter || chapter.projectId !== input.projectId) throw new Error("Chapter does not belong to this project");
 
-        const fullUrl = `${ctx.req.protocol}://${ctx.req.headers.host}${input.photoUrl}`;
+        const fullUrl = absoluteMediaUrl(input.photoUrl, ctx.req);
 
         const response = await invokeLLM({
           messages: [
@@ -1422,6 +1495,10 @@ Return the result as a JSON object with this exact structure:
         yPercent: z.number().int().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
+        const node = await getMindMapNodeById(input.id);
+        if (!node) throw new Error("Mind map node not found");
+        const project = await getProjectById(node.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
         return updateMindMapNode(input.id, {
           label: input.label,
           description: input.description,
@@ -1435,6 +1512,10 @@ Return the result as a JSON object with this exact structure:
     deleteNode: protectedProcedure
       .input(z.object({ id: z.number() }))
       .mutation(async ({ ctx, input }) => {
+        const node = await getMindMapNodeById(input.id);
+        if (!node) throw new Error("Mind map node not found");
+        const project = await getProjectById(node.projectId, ctx.user.id);
+        if (!project) throw new Error("Not authorized");
         await deleteMindMapNode(input.id);
         return { success: true } as const;
       }),
@@ -1642,15 +1723,12 @@ Return the result as a JSON object with this exact structure:
             getMemoriesByProjectId(link.projectId),
             getMindMapNodesByProjectId(link.projectId),
           ]);
-          const counts: Record<string, number> = {};
+          const counts: Record<string, number> = Object.create(null);
           for (const memory of memories) {
-            if (!memory.keywords) continue;
-            try {
-              for (const keyword of JSON.parse(memory.keywords) as string[]) {
-                const normalized = keyword.trim().toLowerCase();
-                if (normalized) counts[normalized] = (counts[normalized] || 0) + 1;
-              }
-            } catch { /* Ignore malformed keyword records. */ }
+            for (const keyword of storedKeywords(memory.keywords)) {
+              const normalized = keyword.toLowerCase();
+              counts[normalized] = (counts[normalized] || 0) + 1;
+            }
           }
           for (const node of nodes) {
             const label = node.label.trim().toLowerCase();
@@ -1680,22 +1758,29 @@ Return the result as a JSON object with this exact structure:
         const project = await getProjectById(input.projectId, ctx.user.id);
         if (!project) throw new Error("Project not found");
 
-        const allMemories = await getMemoriesByProjectId(input.projectId);
-        const allNodes = await getMindMapNodesByProjectId(input.projectId);
+        const [allMemories, allNodes, chapters] = await Promise.all([
+          getMemoriesByProjectId(input.projectId),
+          getMindMapNodesByProjectId(input.projectId),
+          getChaptersByProjectId(input.projectId),
+        ]);
+        const recordedChapters = chapters.filter(chapter => Boolean(chapter.mediaUrl));
 
         // Aggregate keywords from memories
-        const wordCounts: Record<string, number> = {};
+        const wordCounts: Record<string, number> = Object.create(null);
         for (const mem of allMemories) {
-          if (mem.keywords) {
-            try {
-              const kws = JSON.parse(mem.keywords) as string[];
-              for (const kw of kws) {
-                const normalized = kw.trim().toLowerCase();
-                if (normalized) {
-                  wordCounts[normalized] = (wordCounts[normalized] || 0) + 1;
-                }
-              }
-            } catch {}
+          const savedKeywords = storedKeywords(mem.keywords);
+          for (const kw of savedKeywords.length ? savedKeywords : fallbackKeywords(mem.text)) {
+            const normalized = kw.toLowerCase();
+            wordCounts[normalized] = (wordCounts[normalized] || 0) + 1;
+          }
+        }
+
+        // A recording participates immediately, even when transcription is unavailable.
+        // Read existing metadata only; never create a second, separately counted story.
+        for (const chapter of recordedChapters) {
+          const text = [chapter.chapterTitle, chapter.chapterSummary, chapter.promptText, chapter.transcript].filter(Boolean).join(" ");
+          for (const keyword of fallbackKeywords(text)) {
+            wordCounts[keyword] = (wordCounts[keyword] || 0) + 1;
           }
         }
 
@@ -1719,7 +1804,7 @@ Return the result as a JSON object with this exact structure:
           .sort((a, b) => b.count - a.count)
           .slice(0, 60);
 
-        return { words, totalMemories: allMemories.length, totalNodes: allNodes.length };
+        return { words, totalMemories: allMemories.length, totalNodes: allNodes.length, totalRecordings: recordedChapters.length };
       }),
 
     // Generate an AI interview prompt from a word cloud keyword
@@ -1739,13 +1824,7 @@ Return the result as a JSON object with this exact structure:
         // Find related memories (those whose text or keywords contain the keyword)
         const relatedMemories = allMemories.filter(m => {
           if (m.text.toLowerCase().includes(input.keyword.toLowerCase())) return true;
-          if (m.keywords) {
-            try {
-              const kws = JSON.parse(m.keywords) as string[];
-              return kws.some(k => k.toLowerCase().includes(input.keyword.toLowerCase()));
-            } catch { return false; }
-          }
-          return false;
+          return storedKeywords(m.keywords).some(keyword => keyword.toLowerCase().includes(input.keyword.toLowerCase()));
         });
 
         // Find related mind map nodes
