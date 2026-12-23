@@ -89,13 +89,22 @@ describe("intentional sign-in and account creation", () => {
     expect(page).toContain("Then upload your photo");
     expect(mocks.mutate).not.toHaveBeenCalled();
   });
-  it("keeps new-account creation free and uses a new-password field", () => {
+  it("creates the account with the holder's names, age and three family members", () => {
     const page = html("?mode=signup&start=photo");
-    expect(page).toContain("Create My Free Account");
+    expect(page).toContain("Create My Account");
     expect(page).toContain("Create a password");
     expect(page).toContain('autoComplete="new-password"');
     expect(page).toContain('minLength="8"');
-    expect(page).toContain("No payment details needed");
+    expect(page).toContain("Who in your family shares the subscription?");
+    expect(page).toContain("Who in your family shares the subscription?");
+    for (const prefix of ["owner", "family-0", "family-1", "family-2"]) {
+      expect(page).toContain(`id="${prefix}-firstName"`);
+      expect(page).toContain(`id="${prefix}-lastName"`);
+      expect(page).toContain(`id="${prefix}-secondLastName"`);
+      expect(page).toContain(`id="${prefix}-age"`);
+    }
+    expect(page).not.toContain('id="owner-email"');
+    expect(page).toContain('id="family-2-email"');
   });
   it("waits for initial authentication rather than showing the wrong form", () => {
     mocks.loading = true;
@@ -110,16 +119,19 @@ describe("intentional sign-in and account creation", () => {
     expect(page).toContain("Opening your photos…");
     expect(page).not.toContain("<form");
   });
-  it("routes free-access pricing links to deliberate email signup, not another provider", () => {
+  it("routes pricing links to deliberate email signup, not another provider", () => {
     const page = renderToStaticMarkup(React.createElement(Pricing));
-    expect(page.match(/href="\/login\?mode=signup"/g)).toHaveLength(2);
-    expect(page).toContain("Start Free Access");
+    expect(page.match(/href="\/login\?mode=signup"/g)).toHaveLength(3);
+    expect(page).toContain("Start My Account");
+    expect(page).toContain("Paid for by your family");
+    expect(page).not.toContain("$50");
+    expect(page).not.toContain("$299");
   });
   it("keeps authenticated pricing visitors in their existing dashboard", () => {
     mocks.user = { id: 42 };
     const page = renderToStaticMarkup(React.createElement(Pricing));
     expect(page).not.toContain("/login?mode=signup");
-    expect(page.match(/href="\/dashboard"/g)).toHaveLength(2);
+    expect(page.match(/href="\/dashboard"/g)).toHaveLength(3);
   });
 });
 

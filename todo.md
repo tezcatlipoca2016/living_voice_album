@@ -224,3 +224,16 @@ Physical microphone/camera and Safari/private-storage behavior remain real-devic
 Browser checks used fail-closed tab-only tRPC response interception, not real account/database writes. Verified correct default sign-in label/autofill; Show password; short existing-password submission; one request for immediate double submit; read-only inputs and locked tabs during pending request; wrong-password inline/focused feedback with retained fields; signup password rules; duplicate-signup recovery into sign-in with the same email; successful credential response with missing session stays on login and provides retry/new-tab guidance; retry performs only session lookup; signup is not repeated by session retry. Denying localStorage access did not crash the actual login page. Existing signed-in access bypasses the form. Matching-session continuation returns to the photo-upload route. Test overrides and synthetic cache state are removed by clean navigation; temporary QA markers are explicitly removed.
 
 Server regressions exercise actual registration/password/admin procedures with mocked database boundaries and actual session creation/resolution/cookie settings. Browser tests validate UI/session coordination rather than proving new live-family signup, mail delivery or every browser's cookie policies. Physical Safari/mobile/private-cookie testing remains. Password reset/magic-link delivery is not configured and is not advertised. Existing admin/admin is retained for the user-requested testing phase, not recommended as a public-launch credential. Checkpoint submission and verified public deployment are separate outcomes.
+
+## Phase 20: Family-supported subscription — December 23, 2026
+
+- [x] Remove charged packages ($50 activation request, $299 Heritage price, $1.99 hosting fee); prices hidden until tapped.
+- [x] Signup captures account holder first name, last name, second last name, age and email.
+- [x] Signup requires three family members with first name, last name, second last name, age and unique email.
+- [x] Private sponsor links to confirm or decline an equal share; activation at three confirmations.
+- [x] /family-support management page, /sponsor/:token public page, dashboard progress banner, admin sponsor view.
+- [x] Additive migration 0014 (familySponsors, users name/age columns).
+
+### Validation
+
+370 Vitest tests across 28 files pass, plus TypeScript and production build. A temporary QA account exercised the real API and database end to end (validation rejection, signup with names/age, three invited sponsors, confirmations 1/3 → 2/3 → 3/3 activating the account to active/50) and all QA rows were deleted afterwards.

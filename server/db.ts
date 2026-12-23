@@ -10,6 +10,7 @@ import {
   storyReactions, InsertStoryReaction,
   projectActivity, InsertProjectActivity,
   upgradeRequests, InsertUpgradeRequest,
+  familySponsors, InsertFamilySponsor,
 } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
@@ -113,6 +114,10 @@ export async function createTrialUser(input: {
   email: string;
   passwordHash: string;
   trialStartedAt: Date;
+  firstName?: string;
+  lastName?: string;
+  secondLastName?: string | null;
+  age?: number;
 }) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -122,6 +127,10 @@ export async function createTrialUser(input: {
     email: input.email.trim().toLowerCase(),
     loginMethod: "password_trial",
     passwordHash: input.passwordHash,
+    firstName: input.firstName ?? null,
+    lastName: input.lastName ?? null,
+    secondLastName: input.secondLastName ?? null,
+    age: input.age ?? null,
     trialStartedAt: input.trialStartedAt,
     trialEndsAt: null,
     accountStatus: "trial",
@@ -129,6 +138,76 @@ export async function createTrialUser(input: {
     lastSignedIn: input.trialStartedAt,
   });
   return getUserByOpenId(input.openId);
+}
+
+// ─── Family sponsors ───
+
+export async function createFamilySponsors(rows: InsertFamilySponsor[]) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  if (rows.length === 0) return;
+  await db.insert(familySponsors).values(rows);
+}
+
+export async function getFamilySponsorsByUserId(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(familySponsors).where(eq(familySponsors.userId, userId)).orderBy(familySponsors.id);
+}
+
+export async function getFamilySponsorById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(familySponsors).where(eq(familySponsors.id, id)).limit(1);
+  return result[0];
+}
+
+export async function getFamilySponsorByToken(token: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(familySponsors).where(eq(familySponsors.token, token)).limit(1);
+  return result[0];
+}
+
+export async function getAllFamilySponsors() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(familySponsors).orderBy(familySponsors.userId, familySponsors.id);
+}
+
+export type FamilySponsorUpdate = Partial<{
+  firstName: string;
+  lastName: string;
+  secondLastName: string | null;
+  age: number;
+  email: string;
+  status: "invited" | "confirmed" | "declined";
+  token: string;
+  inviteEmailSentAt: Date | null;
+  confirmedAt: Date | null;
+  declinedAt: Date | null;
+}>;
+
+export async function updateFamilySponsor(id: number, values: FamilySponsorUpdate) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(familySponsors).set(values).where(eq(familySponsors.id, id));
+  return getFamilySponsorById(id);
+}
+
+/** Updates a sponsor's response only while it belongs to the given family. */
+export async function setFamilySponsorStatus(
+  id: number,
+  userId: number,
+  status: "confirmed" | "declined"
+) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db
+    .update(familySponsors)
+    .set(status === "confirmed" ? { status, confirmedAt: new Date() } : { status, declinedAt: new Date() })
+    .where(and(eq(familySponsors.id, id), eq(familySponsors.userId, userId)));
+  return getFamilySponsorById(id);
 }
 
 export async function updateUserAccountStatus(userId: number, accountStatus: "trial" | "active" | "upgrade_required" | "expired") {

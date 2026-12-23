@@ -11,6 +11,10 @@ export const users = mysqlTable("users", {
   loginMethod: varchar("loginMethod", { length: 64 }),
   role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
   passwordHash: varchar("passwordHash", { length: 512 }),
+  firstName: varchar("firstName", { length: 80 }),
+  lastName: varchar("lastName", { length: 80 }),
+  secondLastName: varchar("secondLastName", { length: 80 }),
+  age: int("age"),
   trialStartedAt: timestamp("trialStartedAt"),
   trialEndsAt: timestamp("trialEndsAt"),
   accountStatus: mysqlEnum("accountStatus", ["trial", "active", "upgrade_required", "expired"]).default("active").notNull(),
@@ -22,6 +26,32 @@ export const users = mysqlTable("users", {
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
+
+/**
+ * Family members who share the monthly subscription. Each new family account
+ * adds three sponsors at signup. A sponsor confirms or declines through a
+ * private, unguessable link. Once all three confirm, the account is activated.
+ */
+export const familySponsors = mysqlTable("familySponsors", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  firstName: varchar("firstName", { length: 80 }).notNull(),
+  lastName: varchar("lastName", { length: 80 }).notNull(),
+  secondLastName: varchar("secondLastName", { length: 80 }),
+  age: int("age").notNull(),
+  email: varchar("email", { length: 320 }).notNull(),
+  shareCents: int("shareCents").default(199).notNull(),
+  status: mysqlEnum("status", ["invited", "confirmed", "declined"]).default("invited").notNull(),
+  token: varchar("token", { length: 64 }).notNull().unique(),
+  inviteEmailSentAt: timestamp("inviteEmailSentAt"),
+  confirmedAt: timestamp("confirmedAt"),
+  declinedAt: timestamp("declinedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type FamilySponsor = typeof familySponsors.$inferSelect;
+export type InsertFamilySponsor = typeof familySponsors.$inferInsert;
 
 /**
  * A client’s request to activate a paid entry plan. Requests are intentionally

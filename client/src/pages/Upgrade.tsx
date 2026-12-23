@@ -1,18 +1,18 @@
-import { useAuth } from "@/_core/hooks/useAuth";
-import { BookOpenCheck, CheckCircle2, CreditCard, Loader2, Sparkles } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { trpc } from "@/lib/trpc";
-import { toast } from "sonner";
-import { Link } from "wouter";
+import { useEffect } from "react";
+import { Loader2 } from "lucide-react";
 
+/**
+ * There are no charged packages right now. Older links to /upgrade lead to the
+ * family-support page where three family members share the subscription.
+ */
 export default function Upgrade() {
-  const { user, loading } = useAuth();
-  const statusQuery = trpc.upgrade.status.useQuery(undefined, { enabled: Boolean(user) });
-  const requestActivation = trpc.upgrade.requestActivation.useMutation({ onSuccess: () => { statusQuery.refetch(); toast.success("Your 50-entry activation request is saved. Our team will confirm activation shortly."); }, onError: error => toast.error(error.message) });
-  if (loading) return <div className="min-h-screen grid place-items-center"><Loader2 className="w-6 h-6 text-primary animate-spin" /></div>;
-  if (!user) return <div className="min-h-screen grid place-items-center p-6 text-center"><Card className="max-w-md p-8"><h1 className="font-display text-3xl font-semibold">Sign in to activate your plan</h1><p className="text-muted-foreground mt-3">Your entry allowance is attached to your private family account.</p><Button className="mt-6" onClick={() => { window.location.href = "/login"; }}>Go to login</Button></Card></div>;
-  const status = statusQuery.data;
-  const canActivate = Boolean(status && status.entriesRemaining === 0 && !status.pendingRequest);
-  return <div className="min-h-screen bg-gradient-to-b from-background via-secondary/15 to-background px-4 py-10"><div className="max-w-5xl mx-auto"><Link href="/dashboard" className="text-sm text-muted-foreground hover:text-foreground">← Back to your legacy book</Link><div className="grid lg:grid-cols-[1fr_0.88fr] gap-8 mt-8 items-start"><div><p className="text-xs uppercase tracking-[0.2em] text-primary font-semibold">Continue your family story</p><h1 className="font-display text-4xl md:text-5xl leading-tight mt-3">Turn memories into a complete legacy book.</h1><p className="text-lg text-muted-foreground leading-8 mt-5 max-w-xl">You have captured the beginning. Activate 50 story entries to record more voices, gather more memories, and prepare a fuller printed heirloom.</p>{status && <div className="mt-7 rounded-2xl border border-border bg-background/80 p-5"><div className="flex items-center gap-3"><BookOpenCheck className="w-6 h-6 text-primary" /><div><p className="font-medium">Your entry allowance</p><p className="text-sm text-muted-foreground">{status.entriesUsed} of {status.entryAllowance} entries used{status.entriesRemaining !== null ? ` · ${status.entriesRemaining} remaining` : ""}</p></div></div></div>}</div><Card className="p-7 border-primary/25 shadow-xl"><div className="w-11 h-11 rounded-xl bg-primary/10 text-primary grid place-items-center"><Sparkles className="w-5 h-5" /></div><p className="text-sm uppercase tracking-wider text-primary font-semibold mt-5">Legacy Book Activation</p><div className="flex items-end gap-2 mt-2"><span className="font-display text-5xl">$50</span><span className="text-muted-foreground mb-2">one-time activation</span></div><p className="text-sm text-muted-foreground mt-3">Includes 50 total story entries for one family legacy book — recordings and written memories are both included.</p><div className="border-t border-border mt-6 pt-5 space-y-3 text-sm">{["50 story entries for recordings or written memories", "AI transcripts, titles, summaries, and prompt tools", "Photo layouts, QR voice links, and PDF export", "Private family collaboration and sharing"].map(item => <p key={item} className="flex gap-2"><CheckCircle2 className="w-4 h-4 text-primary shrink-0 mt-0.5" />{item}</p>)}</div>{status?.pendingRequest ? <div className="mt-6 rounded-xl bg-secondary/45 p-4 text-sm text-muted-foreground"><p className="font-medium text-foreground">Activation requested</p><p className="mt-1">Your request is waiting for confirmation. During this test phase, the administrator can activate it from the Account Audience dashboard.</p></div> : <Button className="w-full h-12 mt-6" onClick={() => requestActivation.mutate()} disabled={!canActivate || requestActivation.isPending}>{requestActivation.isPending ? <Loader2 className="w-5 h-5 mr-2 animate-spin" /> : <CreditCard className="w-5 h-5 mr-2" />}{canActivate ? "Request 50-Entry Activation" : status?.entriesRemaining && status.entriesRemaining > 0 ? "Use your free entries first" : "Activation unavailable"}</Button>}<p className="text-xs text-muted-foreground text-center mt-4">No payment is collected in the current test phase. A secure checkout will be connected before launch.</p></Card></div></div></div>;
+  useEffect(() => {
+    const search = window.location.search;
+    window.location.replace(`/family-support${search ? `?${search.slice(1)}` : ""}`);
+  }, []);
+  return (
+    <div className="min-h-screen grid place-items-center">
+      <Loader2 className="w-6 h-6 text-primary animate-spin" />
+    </div>
+  );
 }

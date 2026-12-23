@@ -143,12 +143,21 @@ describe("existing credential login session contract", () => {
     expect(cookie).not.toHaveBeenCalled();
     expect(db.updateUserLastSignedIn).not.toHaveBeenCalled();
   });
-  it("keeps free registration on the same session-cookie contract with mocked persistence", async () => {
+  it("keeps family registration on the same session-cookie contract with mocked persistence", async () => {
     vi.mocked(db.getUserByEmail).mockResolvedValueOnce(undefined);
     const { auth, cookie } = caller();
     const result = await auth.register({
       email: family.email!,
       password: "new-family-password",
+      firstName: "Rosa",
+      lastName: "Lopez",
+      secondLastName: "Diaz",
+      age: 44,
+      familyMembers: [
+        { firstName: "Luis", lastName: "Lopez", secondLastName: "Ramos", age: 31, email: "luis@example.org" },
+        { firstName: "Ana", lastName: "Garcia", secondLastName: "Silva", age: 29, email: "ana@example.org" },
+        { firstName: "Pedro", lastName: "Lopez", secondLastName: null, age: 52, email: "pedro@example.org" },
+      ],
     });
     expect(result.user.id).toBe(family.id);
     expect(db.createTrialUser).toHaveBeenCalledWith(

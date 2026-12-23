@@ -18,6 +18,15 @@ import {
 import { Link } from "wouter";
 import { toast } from "sonner";
 import {
+  emptyFamilyDraft,
+  FamilyMemberFields,
+  validateOwnerDraft,
+  validateSponsorDrafts,
+  type FamilyMemberDraft,
+} from "@/components/FamilyMemberFields";
+import { FAMILY_SPONSOR_COUNT, type FamilyMemberField } from "@shared/familySupport";
+import { UsersRound } from "lucide-react";
+import {
   dashboardAfterLogin,
   isPhotoEntry,
   PHOTO_LOGIN_PATH,
@@ -49,6 +58,19 @@ export default function Login() {
   const [adminUsername, setAdminUsername] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [ownerDraft, setOwnerDraft] = useState<FamilyMemberDraft>(emptyFamilyDraft);
+  const [familyDrafts, setFamilyDrafts] = useState<FamilyMemberDraft[]>(() =>
+    Array.from({ length: FAMILY_SPONSOR_COUNT }, emptyFamilyDraft)
+  );
+  const [ownerError, setOwnerError] = useState<{
+    field: FamilyMemberField | "sponsors";
+    message: string;
+  } | null>(null);
+  const [sponsorError, setSponsorError] = useState<{
+    index: number;
+    field: FamilyMemberField | "sponsors";
+    message: string;
+  } | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string | null>(null);
   const [existingEmail, setExistingEmail] = useState(false);
@@ -82,6 +104,13 @@ export default function Login() {
   const clearError = () => {
     setError(null);
     setExistingEmail(false);
+    setOwnerError(null);
+    setSponsorError(null);
+  };
+  const focusSignupProblem = (id: string) => {
+    window.requestAnimationFrame(() => {
+      document.getElementById(id)?.focus();
+    });
   };
   const changeMode = (next: LoginMode) => {
     if (submitLock.current) return;
@@ -98,11 +127,17 @@ export default function Login() {
     setPhase("navigating");
     toast.success(
       mode === "signup"
-        ? "Your 10 free story entries are ready."
+        ? "Your account is ready. Now invite your three family members."
         : "You're signed in."
     );
+    // New families share their three family members right after signup; the
+    // allowlisted photo destination is carried through as ?start=photo.
+    const next =
+      mode === "signup"
+        ? `/family-support${photoEntry ? "?start=photo" : ""}`
+        : destination;
     // A clean navigation also drops private data cached by a previous account.
-    window.location.replace(destination);
+    window.location.replace(next);
   };
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -121,6 +156,29 @@ export default function Login() {
       );
       return;
     }
+    if (mode === "signup") {
+      const accountEmail = email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(accountEmail)) {
+        setError("Enter a valid email address.");
+        focusSignupProblem("email");
+        return;
+      }
+      const owner = validateOwnerDraft(accountEmail, ownerDraft);
+      if (!owner.ok) {
+        setOwnerError(owner.error);
+        setError(`Your details: ${owner.error.message}`);
+        focusSignupProblem(`owner-${owner.error.field}`);
+        return;
+      }
+      const sponsors = validateSponsorDrafts(accountEmail, familyDrafts);
+      if (!sponsors.ok) {
+        const index = Math.max(0, sponsors.index);
+        setSponsorError({ index, ...sponsors.error });
+        setError(`Family member ${index + 1}: ${sponsors.error.message}`);
+        focusSignupProblem(`family-${index}-${sponsors.error.field}`);
+        return;
+      }
+    }
     submitLock.current = true;
     setPhase("submitting");
     try {
@@ -136,6 +194,17 @@ export default function Login() {
             ? await register.mutateAsync({
                 email: email.trim().toLowerCase(),
                 password,
+                firstName: ownerDraft.firstName,
+                lastName: ownerDraft.lastName,
+                secondLastName: ownerDraft.secondLastName || null,
+                age: Number(ownerDraft.age),
+                familyMembers: familyDrafts.map(member => ({
+                  firstName: member.firstName,
+                  lastName: member.lastName,
+                  secondLastName: member.secondLastName || null,
+                  age: member.age,
+                  email: member.email,
+                })),
               })
             : await passwordLogin.mutateAsync({
                 email: email.trim().toLowerCase(),
@@ -187,7 +256,7 @@ export default function Login() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-secondary/20 to-background px-4 py-10">
-      <div className="w-full max-w-md">
+      <div className="w-full max-w-2xl">
         <div className="flex flex-col items-center mb-8">
           <Link href="/" className="flex items-center gap-2.5 mb-2">
             <BookHeart className="w-8 h-8 text-primary" />
@@ -228,7 +297,7 @@ export default function Login() {
                       onClick={() => changeMode(tab)}
                       className={`flex-1 min-h-11 rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-60 ${mode === tab ? "bg-background shadow-sm text-foreground" : "text-muted-foreground"}`}
                     >
-                      {tab === "signin" ? "Sign in" : "Create free account"}
+                      {tab === "signin" ? "Sign in" : "Create account"}
                     </button>
                   ))}
                 </div>
@@ -236,7 +305,7 @@ export default function Login() {
               <div className="text-center mb-6">
                 <h1 className="font-display text-2xl font-semibold">
                   {mode === "signup"
-                    ? "Your first 10 stories are free"
+                    ? "Paid for by your family"
                     : mode === "admin"
                       ? "Admin testing access"
                       : "Welcome back"}
@@ -247,7 +316,7 @@ export default function Login() {
                     : photoEntry
                       ? "Sign in or create a free account. Then upload your photo and tell its story."
                       : mode === "signup"
-                        ? "No payment details needed. Start saving your family's photos and stories."
+                        ? "Create your account, then share it with three family members who each cover a small monthly share. No card details needed today."
                         : "Sign in with the email and password you used to create your account."}
                 </p>
               </div>
@@ -350,6 +419,22 @@ export default function Login() {
                       />
                     </div>
                   </div>
+                  {mode === "signup" && (
+                    <div className="rounded-xl border border-border/70 bg-secondary/20 p-4">
+                      <p className="text-sm font-medium mb-3">Your details</p>
+                      <FamilyMemberFields
+                        idPrefix="owner"
+                        value={ownerDraft}
+                        onChange={draft => {
+                          setOwnerDraft(draft);
+                          clearError();
+                        }}
+                        error={ownerError}
+                        disabled={busy}
+                        hideEmail
+                      />
+                    </div>
+                  )}
                   <div>
                     <Label htmlFor={passwordId}>
                       {mode === "signup" ? "Create a password" : "Password"}
@@ -412,6 +497,63 @@ export default function Login() {
                       </p>
                     )}
                   </div>
+                  {mode === "signup" && (
+                    <div className="rounded-xl border border-primary/25 bg-primary/5 p-4">
+                      <div className="flex items-start gap-3 mb-4">
+                        <UsersRound
+                          className="w-5 h-5 text-primary shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                        <div>
+                          <p className="text-sm font-semibold">
+                            Who in your family shares the subscription?
+                          </p>
+                          <p className="text-xs text-muted-foreground mt-1">
+                            Add {FAMILY_SPONSOR_COUNT} family members. Each one
+                            gets a private link to say yes and covers an equal
+                            share of the monthly cost.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="space-y-4">
+                        {familyDrafts.map((member, index) => (
+                          <fieldset
+                            key={index}
+                            className="rounded-lg border border-border/70 bg-background/80 p-3"
+                          >
+                            <legend className="px-1 text-xs uppercase tracking-wider text-primary font-semibold">
+                              Family member {index + 1}
+                            </legend>
+                            <FamilyMemberFields
+                              idPrefix={`family-${index}`}
+                              value={member}
+                              onChange={draft => {
+                                setFamilyDrafts(current =>
+                                  current.map((entry, i) =>
+                                    i === index ? draft : entry
+                                  )
+                                );
+                                clearError();
+                              }}
+                              error={
+                                sponsorError &&
+                                (sponsorError.index === index ||
+                                  sponsorError.field === "sponsors")
+                                  ? sponsorError
+                                  : null
+                              }
+                              disabled={busy}
+                            />
+                          </fieldset>
+                        ))}
+                        {sponsorError?.field === "sponsors" && (
+                          <p className="text-xs text-destructive">
+                            {sponsorError.message}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   <Button
                     type="submit"
                     size="lg"
@@ -429,7 +571,7 @@ export default function Login() {
                     ) : mode === "signup" ? (
                       <>
                         <UserPlus className="w-5 h-5 mr-2" />
-                        Create My Free Account
+                        Create My Account
                       </>
                     ) : (
                       <>
@@ -453,9 +595,9 @@ export default function Login() {
                       aria-hidden="true"
                     />
                     <p>
-                      Your photos, recordings, and stories stay private. Your
-                      first 10 story entries are free. No payment details
-                      needed.
+                      Your photos, recordings, and stories stay private. You
+                      can record your first 10 stories right away while your
+                      three family members confirm their shares.
                     </p>
                   </div>
                   <button

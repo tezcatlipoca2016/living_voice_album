@@ -21,3 +21,13 @@ Add persistent regression tests for photo validation, stable retry identity, wri
 ## Smooth sign-in
 
 Sign-in and new-account creation must be easy to distinguish. A returning family member should see a normal email/password sign-in form with correct labels, autofill, readable validation/errors, a show-password control, and clear progress. Users can deliberately switch to free account creation without losing their email or photo-first destination. Avoid duplicate submissions or switching forms during an in-flight login. Already-signed-in visitors should continue straight to the requested photo experience. Confirm that a session is usable before claiming successful login; failures must leave helpful retry guidance instead of a redirect loop. Preserve existing account credentials, admin testing access, privacy, and the safe photo-entry allowlist. Do not claim password-recovery emails, magic links, or social sign-in that have not been configured.
+
+## Family-supported subscription (no charged packages)
+
+There are no charged packages right now. Account creation captures the account holder's first name, last name, second last name (optional, mother's family), age, email and password. It also requires exactly three family members, each with first name, last name, second last name (optional), age and a unique email address that differs from the account holder's and from the other family members.
+
+Each family member receives a private, unguessable invitation link (`/sponsor/:token`) to confirm or decline an equal share of the monthly subscription. The signed-in family manages these invitations at `/family-support`: copy link, open a pre-filled email draft, edit or replace a family member (which issues a new link), and see confirmation progress. When all three confirm, the account is activated with 50 story entries. Until then, the family keeps its 10 included entries.
+
+Prices are hidden until someone taps the plan or subscription name. No card is charged on the site; the sponsor page must say so plainly. Email delivery uses Resend only when RESEND_API_KEY and RESEND_FROM_EMAIL are configured; otherwise families share links and email drafts themselves.
+
+Existing free access, admin testing access, the admin Account Audience dashboard, recording, photo, sharing, Memory Lane and print tools remain available. The `$50` activation request flow is removed; `/upgrade` now leads to `/family-support`.

@@ -361,6 +361,13 @@ vi.mock("./db", () => ({
   activateUserEntryPlan: vi.fn().mockResolvedValue({ id: 2, accountStatus: "active", entryAllowance: 50 }),
   getPendingUpgradeRequestByUserId: vi.fn().mockResolvedValue(undefined),
   createUpgradeRequest: vi.fn().mockResolvedValue({ id: 1, userId: 1, planCode: "legacy_50", amountCents: 5000, status: "requested", createdAt: new Date(), updatedAt: new Date() }),
+  createFamilySponsors: vi.fn().mockResolvedValue(undefined),
+  getFamilySponsorsByUserId: vi.fn().mockResolvedValue([]),
+  getFamilySponsorById: vi.fn().mockResolvedValue(undefined),
+  getFamilySponsorByToken: vi.fn().mockResolvedValue(undefined),
+  getAllFamilySponsors: vi.fn().mockResolvedValue([]),
+  updateFamilySponsor: vi.fn().mockResolvedValue(undefined),
+  setFamilySponsorStatus: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Mock storage
@@ -987,17 +994,35 @@ describe("collaborators.suggestFromStories", () => {
   });
 });
 
+function familySignup(overrides: Record<string, unknown> = {}) {
+  const member = (firstName: string, lastName: string, secondLastName: string, age: number, email: string) => ({ firstName, lastName, secondLastName, age, email });
+  return {
+    password: "family-story-2026",
+    firstName: "Rosa",
+    lastName: "Lopez",
+    secondLastName: "Diaz",
+    age: 44,
+    familyMembers: [
+      member("Luis", "Lopez", "Ramos", 31, "luis@example.com"),
+      member("Ana", "Garcia", "Silva", 29, "ana@example.com"),
+      member("Pedro", "Lopez", "", 52, "pedro@example.com"),
+    ],
+    ...overrides,
+  };
+}
+
 describe("auth.register", () => {
-  it("creates a ten-entry trial account and writes a session cookie", async () => {
+  it("creates a ten-entry trial account with three family members and writes a session cookie", async () => {
     const database = await import("./db");
     vi.mocked(database.getUserByEmail).mockResolvedValueOnce(undefined);
     const { ctx } = createAuthContext();
     const caller = appRouter.createCaller(ctx);
-    const result = await caller.auth.register({ email: "family@example.com", password: "family-story-2026" });
+    const result = await caller.auth.register(familySignup({ email: "family@example.com" }));
     expect(result.success).toBe(true);
     expect(result.user?.accountStatus).toBe("trial");
     expect(result.entryAllowance).toBe(10);
     expect((ctx.res.cookie as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalled();
+    expect(database.createFamilySponsors).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1030,22 +1055,30 @@ describe("entry-based upgrade access", () => {
     await expect(caller.memories.create({ projectId: 1, text: "One more family memory" })).rejects.toThrow("used all 10 included story entries");
   });
 
-  it("creates a $50 activation request after the free entry allowance is exhausted", async () => {
+  it("no longer offers a charged $50 activation package", async () => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller(ctx);
+    await expect(
+      (caller.upgrade as unknown as { requestActivation: () => Promise<unknown> }).requestActivation()
+    ).rejects.toThrow("No procedure found");
+  });
+
+  it("points exhausted families to their three family members instead of a paid plan", async () => {
     const database = await import("./db");
     vi.mocked(database.getEntryUsageByUserId).mockResolvedValueOnce(10);
     const { ctx } = createAuthContext();
     const caller = appRouter.createCaller(ctx);
-    const result = await caller.upgrade.requestActivation();
-    expect(result).toMatchObject({ planCode: "legacy_50", amountCents: 5000, status: "requested" });
+    await expect(caller.memories.create({ projectId: 1, text: "One more family memory" })).rejects.toThrow("Ask your three family members");
   });
 });
 
 describe("admin.accounts", () => {
-  it("shows entry usage and can activate the 50-entry legacy-book plan", async () => {
+  it("shows entry usage, family sponsors and can activate the 50-entry plan", async () => {
     const { ctx } = createAuthContext("admin");
     const caller = appRouter.createCaller(ctx);
     const accounts = await caller.admin.accounts();
     expect(accounts[0]).toMatchObject({ email: "family@example.com", entryAllowance: 10, entriesUsed: 0, entriesRemaining: 10 });
+    expect(accounts[0].familySupport).toMatchObject({ sponsors: [], summary: { confirmed: 0, total: 3 } });
     const activated = await caller.admin.activateEntryPlan({ userId: 2, entryAllowance: 50 });
     expect(activated).toMatchObject({ accountStatus: "active", entryAllowance: 50 });
   });

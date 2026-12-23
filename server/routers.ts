@@ -32,6 +32,10 @@ import {
   activateUserEntryPlan,
   getPendingUpgradeRequestByUserId,
   createUpgradeRequest,
+  createFamilySponsors,
+  getFamilySponsorsByUserId,
+  updateFamilySponsor,
+  getAllFamilySponsors,
   getBookPagesByProjectId,
   getBookPageById,
   createBookPage,
@@ -95,6 +99,25 @@ import { transcribeAudio } from "./_core/voiceTranscription";
 import { invokeLLM } from "./_core/llm";
 import { sdk } from "./_core/sdk";
 import { hashPassword, verifyPassword } from "./passwords";
+import {
+  FAMILY_SPONSOR_COUNT,
+  FAMILY_SUPPORT_ENTRY_ALLOWANCE,
+  validateFamilyMember,
+  validateFamilySponsors,
+  summarizeFamilySupport,
+} from "@shared/familySupport";
+import {
+  accountDisplayName,
+  buildSponsorInviteRows,
+  deliverSponsorInvite,
+  familySupportView,
+  getSponsorForFamily,
+  publicInviteView,
+  recheckFamilySupportActivation,
+  requestOrigin,
+  respondToSponsorInvite,
+} from "./familySupportService";
+import { isInviteEmailConfigured } from "./familyInviteEmail";
 import QRCode from "qrcode";
 import { nanoid } from "nanoid";
 import { decodeRecording, fallbackKeywords, parseKeywords, MAX_RECORDING_BASE64_LENGTH, MAX_RECORDING_DURATION_SECONDS } from "./recordingValidation";
@@ -121,7 +144,7 @@ async function assertEntryAllowance(user: { id: number; role: "user" | "admin"; 
   const entriesRemaining = Math.max(0, user.entryAllowance - entriesUsed);
   if (entriesRemaining <= 0) {
     if (user.accountStatus !== "upgrade_required") await updateUserAccountStatus(user.id, "upgrade_required");
-    throw new Error(`You have used all ${user.entryAllowance} included story entries. Upgrade to the 50-entry Legacy Book plan to keep adding memories.`);
+    throw new Error(`You have used all ${user.entryAllowance} included story entries. Ask your three family members to confirm their shares to unlock more stories.`);
   }
   return { entriesUsed, entriesRemaining };
 }
@@ -135,6 +158,9 @@ export const appRouter = router({
       const user = ctx.user;
       const entriesUsed = user.role === "admin" ? 0 : await getEntryUsageByUserId(user.id);
       const entriesRemaining = user.role === "admin" ? null : Math.max(0, user.entryAllowance - entriesUsed);
+      const familySupport = user.role === "admin" || user.loginMethod !== "password_trial"
+        ? null
+        : familySupportView(await getFamilySponsorsByUserId(user.id)).summary;
       return {
         accountStatus: user.accountStatus,
         isTrial: user.accountStatus === "trial",
@@ -142,6 +168,7 @@ export const appRouter = router({
         entriesUsed,
         entriesRemaining,
         upgradeRequired: user.role !== "admin" && entriesRemaining === 0,
+        familySupport,
       };
     }),
     logout: publicProcedure.mutation(({ ctx }) => {
@@ -155,25 +182,73 @@ export const appRouter = router({
         email: z.string().email().max(320),
         password: z.string().min(8, "Use at least 8 characters").max(128),
         name: z.string().trim().min(1).max(255).optional(),
+        firstName: z.string().trim().min(1).max(80),
+        lastName: z.string().trim().min(1).max(80),
+        secondLastName: z.string().trim().max(80).optional().nullable(),
+        age: z.number().int().min(0).max(120),
+        familyMembers: z
+          .array(
+            z.object({
+              firstName: z.string().max(80),
+              lastName: z.string().max(80),
+              secondLastName: z.string().max(80).optional().nullable(),
+              age: z.union([z.number(), z.string()]),
+              email: z.string().max(320),
+            })
+          )
+          .length(FAMILY_SPONSOR_COUNT, `Add exactly ${FAMILY_SPONSOR_COUNT} family members`),
       }))
       .mutation(async ({ ctx, input }) => {
         const email = input.email.trim().toLowerCase();
+        const profile = validateFamilyMember(
+          { ...input, email },
+          { requireEmail: true }
+        );
+        if (!profile.ok) throw new Error(`Your account: ${profile.error.message}`);
+        const sponsors = validateFamilySponsors(email, input.familyMembers);
+        if (!sponsors.ok) {
+          const label = sponsors.index >= 0 ? `Family member ${sponsors.index + 1}: ` : "";
+          throw new Error(`${label}${sponsors.error.message}`);
+        }
         const existing = await getUserByEmail(email);
         if (existing) throw new Error("An account already uses this email. Please sign in instead.");
         const trialStartedAt = new Date();
-        const displayName = input.name?.trim() || email.split("@")[0] || "Family member";
+        const displayName = input.name?.trim() || [profile.member.firstName, profile.member.lastName, profile.member.secondLastName].filter(Boolean).join(" ");
         const user = await createTrialUser({
           openId: `trial_${nanoid(24)}`,
           name: displayName,
           email,
           passwordHash: await hashPassword(input.password),
           trialStartedAt,
+          firstName: profile.member.firstName,
+          lastName: profile.member.lastName,
+          secondLastName: profile.member.secondLastName,
+          age: profile.member.age,
         });
         if (!user) throw new Error("Could not create your trial account. Please try again.");
+        await createFamilySponsors(buildSponsorInviteRows(user.id, sponsors.members));
+        const origin = requestOrigin(ctx.req);
+        // Invitations are best effort; families can also share the links themselves.
+        if (isInviteEmailConfigured()) {
+          void getFamilySponsorsByUserId(user.id)
+            .then(rows =>
+              Promise.all(
+                rows.map(sponsor =>
+                  deliverSponsorInvite(sponsor, accountDisplayName(user), origin).catch(() => "failed" as const)
+                )
+              )
+            )
+            .catch(() => undefined);
+        }
         const sessionToken = await sdk.createSessionToken(user.openId, { name: user.name || displayName, expiresInMs: ONE_YEAR_MS });
         const cookieOptions = getSessionCookieOptions(ctx.req);
         ctx.res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
-        return { success: true, user, entryAllowance: user.entryAllowance };
+        return {
+          success: true,
+          user,
+          entryAllowance: user.entryAllowance,
+          familySupport: summarizeFamilySupport(sponsors.members.map(() => ({ status: "invited" as const }))),
+        };
       }),
 
     passwordLogin: publicProcedure
@@ -234,9 +309,16 @@ export const appRouter = router({
     accounts: protectedProcedure.query(async ({ ctx }) => {
       if (ctx.user.role !== "admin") throw new Error("Admin access required");
       const accounts = await getPasswordTrialAccounts();
+      const allSponsors = await getAllFamilySponsors();
       return Promise.all(accounts.map(async account => {
         const entriesUsed = await getEntryUsageByUserId(account.id);
-        return { ...account, entriesUsed, entriesRemaining: Math.max(0, account.entryAllowance - entriesUsed) };
+        const sponsors = allSponsors.filter(sponsor => sponsor.userId === account.id);
+        return {
+          ...account,
+          entriesUsed,
+          entriesRemaining: Math.max(0, account.entryAllowance - entriesUsed),
+          familySupport: familySupportView(sponsors),
+        };
       }));
     }),
     activateEntryPlan: protectedProcedure
@@ -263,16 +345,100 @@ export const appRouter = router({
       const entriesUsed = ctx.user.role === "admin" ? 0 : await getEntryUsageByUserId(ctx.user.id);
       const entriesRemaining = ctx.user.role === "admin" ? null : Math.max(0, ctx.user.entryAllowance - entriesUsed);
       const pendingRequest = await getPendingUpgradeRequestByUserId(ctx.user.id);
-      return { entryAllowance: ctx.user.entryAllowance, entriesUsed, entriesRemaining, accountStatus: ctx.user.accountStatus, pendingRequest };
+      const familySupport = familySupportView(await getFamilySponsorsByUserId(ctx.user.id)).summary;
+      return { entryAllowance: ctx.user.entryAllowance, entriesUsed, entriesRemaining, accountStatus: ctx.user.accountStatus, pendingRequest, familySupport };
     }),
-    requestActivation: protectedProcedure.mutation(async ({ ctx }) => {
-      if (ctx.user.role === "admin") throw new Error("Administrator accounts do not need a paid entry plan");
-      const entriesUsed = await getEntryUsageByUserId(ctx.user.id);
-      if (entriesUsed < ctx.user.entryAllowance) throw new Error(`You still have ${ctx.user.entryAllowance - entriesUsed} free story entries remaining.`);
-      const existing = await getPendingUpgradeRequestByUserId(ctx.user.id);
-      if (existing) return existing;
-      await updateUserAccountStatus(ctx.user.id, "upgrade_required");
-      return createUpgradeRequest({ userId: ctx.user.id, planCode: "legacy_50", amountCents: 5000, status: "requested" });
+  }),
+
+  familySupport: router({
+    status: protectedProcedure.query(async ({ ctx }) => {
+      const sponsors = await getFamilySponsorsByUserId(ctx.user.id);
+      return {
+        ...familySupportView(sponsors),
+        emailDeliveryConfigured: isInviteEmailConfigured(),
+        accountActive: ctx.user.accountStatus === "active",
+        entryAllowance: ctx.user.entryAllowance,
+      };
+    }),
+    updateInvite: protectedProcedure
+      .input(
+        z.object({
+          sponsorId: z.number().int().positive(),
+          firstName: z.string().max(80),
+          lastName: z.string().max(80),
+          secondLastName: z.string().max(80).optional().nullable(),
+          age: z.union([z.number(), z.string()]),
+          email: z.string().max(320),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const sponsor = await getSponsorForFamily(input.sponsorId, ctx.user.id);
+        if (!sponsor) throw new Error("That family member is not part of your account.");
+        if (sponsor.status === "confirmed") throw new Error("This family member has already confirmed their share.");
+        const member = validateFamilyMember(input, { requireEmail: true });
+        if (!member.ok) throw new Error(member.error.message);
+        const email = member.member.email as string;
+        if (email === (ctx.user.email ?? "").toLowerCase()) throw new Error("This is your own account email. Use a family member's email.");
+        const others = (await getFamilySponsorsByUserId(ctx.user.id)).filter(other => other.id !== sponsor.id);
+        if (others.some(other => other.email.toLowerCase() === email)) {
+          throw new Error("Another family member already uses this email address.");
+        }
+        const updated = await updateFamilySponsor(sponsor.id, {
+          firstName: member.member.firstName,
+          lastName: member.member.lastName,
+          secondLastName: member.member.secondLastName,
+          age: member.member.age,
+          email,
+          status: "invited",
+          token: nanoid(40),
+          confirmedAt: null,
+          declinedAt: null,
+          inviteEmailSentAt: null,
+        });
+        if (!updated) throw new Error("Could not update this family member.");
+        const emailResult = await deliverSponsorInvite(updated, accountDisplayName(ctx.user), requestOrigin(ctx.req));
+        const sponsors = await getFamilySponsorsByUserId(ctx.user.id);
+        return { ...familySupportView(sponsors), emailResult };
+      }),
+    sendInviteEmail: protectedProcedure
+      .input(z.object({ sponsorId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        const sponsor = await getSponsorForFamily(input.sponsorId, ctx.user.id);
+        if (!sponsor) throw new Error("That family member is not part of your account.");
+        if (sponsor.status === "confirmed") throw new Error("This family member has already confirmed their share.");
+        const emailResult = await deliverSponsorInvite(sponsor, accountDisplayName(ctx.user), requestOrigin(ctx.req));
+        return { emailResult, configured: isInviteEmailConfigured() };
+      }),
+    publicInvite: publicProcedure
+      .input(z.object({ token: z.string().min(10).max(64) }))
+      .query(async ({ input }) => {
+        const { getFamilySponsorByToken, getUserById } = await import("./db");
+        const sponsor = await getFamilySponsorByToken(input.token);
+        if (!sponsor) return null;
+        const owner = await getUserById(sponsor.userId);
+        return publicInviteView(sponsor, owner);
+      }),
+    respond: publicProcedure
+      .input(
+        z.object({
+          token: z.string().min(10).max(64),
+          response: z.enum(["confirmed", "declined"]),
+        })
+      )
+      .mutation(async ({ input }) => {
+        const outcome = await respondToSponsorInvite(input.token, input.response);
+        if (!outcome) throw new Error("This invitation link is not valid.");
+        return {
+          status: outcome.sponsor.status,
+          inviteeFirstName: outcome.sponsor.firstName,
+          accountActivated: outcome.accountActivated,
+          confirmedCount: outcome.summary.confirmed,
+          total: outcome.summary.total,
+        };
+      }),
+    recheckActivation: protectedProcedure.mutation(async ({ ctx }) => {
+      await recheckFamilySupportActivation(ctx.user.id);
+      return familySupportView(await getFamilySponsorsByUserId(ctx.user.id));
     }),
   }),
 
