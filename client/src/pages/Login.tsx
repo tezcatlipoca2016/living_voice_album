@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -6,7 +7,8 @@ import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
 import {
   BookHeart,
-  Clock3,
+  Eye,
+  EyeOff,
   Loader2,
   LogIn,
   Mail,
@@ -15,50 +17,173 @@ import {
 } from "lucide-react";
 import { Link } from "wouter";
 import { toast } from "sonner";
-import { dashboardAfterLogin } from "@/lib/photoEntryNavigation";
+import {
+  dashboardAfterLogin,
+  isPhotoEntry,
+  PHOTO_LOGIN_PATH,
+} from "@/lib/photoEntryNavigation";
+import {
+  confirmLoginSession,
+  initialLoginMode,
+  isExistingEmailError,
+  loginErrorMessage,
+  LoginSessionError,
+  type LoginMode,
+} from "@/lib/loginFlow";
 
-type Mode = "signup" | "signin" | "admin";
+type Phase =
+  | "idle"
+  | "submitting"
+  | "verifying"
+  | "session-problem"
+  | "navigating";
 
 export default function Login() {
-  const [mode, setMode] = useState<Mode>("signup");
+  const { user, loading } = useAuth();
+  const utils = trpc.useUtils();
+  const [mode, setMode] = useState<LoginMode>(() =>
+    initialLoginMode(window.location.search)
+  );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [adminUsername, setAdminUsername] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
-  const goToDashboard = (message: string) => {
-    const destination = dashboardAfterLogin(window.location.search);
-    toast.success(message);
-    window.setTimeout(() => {
-      window.location.href = destination;
-    }, 300);
+  const [showPassword, setShowPassword] = useState(false);
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [error, setError] = useState<string | null>(null);
+  const [existingEmail, setExistingEmail] = useState(false);
+  const submitLock = useRef(false);
+  const expectedUserId = useRef<number | undefined>(undefined);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const destination = dashboardAfterLogin(window.location.search);
+  const photoEntry = isPhotoEntry(window.location.search);
+  const busy =
+    phase === "submitting" || phase === "verifying" || phase === "navigating";
+  const register = trpc.auth.register.useMutation();
+  const passwordLogin = trpc.auth.passwordLogin.useMutation();
+  const adminLogin = trpc.auth.adminLogin.useMutation();
+
+  useEffect(() => {
+    if (
+      user &&
+      !loading &&
+      !submitLock.current &&
+      phase === "idle" &&
+      !error &&
+      expectedUserId.current === undefined
+    ) {
+      window.location.replace(destination);
+    }
+  }, [user, loading, destination, phase, error]);
+  useEffect(() => {
+    if (error) errorRef.current?.focus();
+  }, [error]);
+
+  const clearError = () => {
+    setError(null);
+    setExistingEmail(false);
   };
-  const register = trpc.auth.register.useMutation({
-    onSuccess: () => goToDashboard("Your 10 free story entries are ready."),
-    onError: error => toast.error(error.message),
-  });
-  const passwordLogin = trpc.auth.passwordLogin.useMutation({
-    onSuccess: () => goToDashboard("Welcome back to your family legacy."),
-    onError: error => toast.error(error.message),
-  });
-  const adminLogin = trpc.auth.adminLogin.useMutation({
-    onSuccess: () => goToDashboard("Welcome back, Admin."),
-    onError: error => toast.error(error.message),
-  });
-  const pending =
-    register.isPending || passwordLogin.isPending || adminLogin.isPending;
-  const submitTrial = (event: React.FormEvent) => {
+  const changeMode = (next: LoginMode) => {
+    if (submitLock.current) return;
+    clearError();
+    setShowPassword(false);
+    setPhase("idle");
+    setMode(next);
+  };
+  const verifyAndContinue = async () => {
+    setPhase("verifying");
+    await confirmLoginSession(expectedUserId.current, () =>
+      utils.auth.me.fetch(undefined, { staleTime: 0 })
+    );
+    setPhase("navigating");
+    toast.success(
+      mode === "signup"
+        ? "Your 10 free story entries are ready."
+        : "You're signed in."
+    );
+    // A clean navigation also drops private data cached by a previous account.
+    window.location.replace(destination);
+  };
+  const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!email.trim() || !password) {
-      toast.error("Enter your email and password.");
+    // A synchronous lock also covers double Enter before React paints disabled controls.
+    if (submitLock.current || loading) return;
+    clearError();
+    if (
+      mode === "admin"
+        ? !adminUsername.trim() || !adminPassword
+        : !email.trim() || !password
+    ) {
+      setError(
+        mode === "admin"
+          ? "Enter your username and password."
+          : "Enter your email and password."
+      );
       return;
     }
-    if (mode === "signup") register.mutate({ email: email.trim(), password });
-    else passwordLogin.mutate({ email: email.trim(), password });
+    submitLock.current = true;
+    setPhase("submitting");
+    try {
+      // Don't allow an older logged-out query to race the newly issued session.
+      await utils.auth.me.cancel();
+      const result =
+        mode === "admin"
+          ? await adminLogin.mutateAsync({
+              username: adminUsername.trim(),
+              password: adminPassword,
+            })
+          : mode === "signup"
+            ? await register.mutateAsync({
+                email: email.trim().toLowerCase(),
+                password,
+              })
+            : await passwordLogin.mutateAsync({
+                email: email.trim().toLowerCase(),
+                password,
+              });
+      expectedUserId.current = result.user?.id;
+      await verifyAndContinue();
+    } catch (cause) {
+      setPhase(cause instanceof LoginSessionError ? "session-problem" : "idle");
+      setExistingEmail(isExistingEmailError(cause));
+      setError(
+        cause instanceof LoginSessionError
+          ? cause.message
+          : loginErrorMessage(cause, mode)
+      );
+      submitLock.current = false;
+    }
   };
-  const submitAdmin = (event: React.FormEvent) => {
-    event.preventDefault();
-    adminLogin.mutate({ username: adminUsername, password: adminPassword });
+  const retrySession = async () => {
+    if (submitLock.current) return;
+    submitLock.current = true;
+    setError(null);
+    try {
+      await utils.auth.me.cancel();
+      await verifyAndContinue();
+    } catch {
+      setPhase("session-problem");
+      setError(new LoginSessionError().message);
+      submitLock.current = false;
+    }
   };
+
+  const checkingExisting =
+    loading ||
+    (user &&
+      phase === "idle" &&
+      !error &&
+      expectedUserId.current === undefined);
+  const passwordId = mode === "admin" ? "admin-password" : "password";
+  const passwordValue = mode === "admin" ? adminPassword : password;
+  const progress =
+    phase === "submitting"
+      ? mode === "signup"
+        ? "Creating your account…"
+        : "Signing you in…"
+      : phase === "verifying"
+        ? "Checking your sign-in…"
+        : "Opening your photos…";
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-secondary/20 to-background px-4 py-10">
@@ -74,177 +199,291 @@ export default function Login() {
             Private access for your family legacy
           </p>
         </div>
-        <Card className="p-7 md:p-8 rounded-2xl border-2 border-border shadow-lg">
-          <div className="flex rounded-xl bg-secondary/40 p-1 mb-6">
-            <button
-              type="button"
-              onClick={() => setMode("signup")}
-              className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${mode === "signup" ? "bg-background shadow-sm text-foreground" : "text-muted-foreground"}`}
+        <Card className="p-6 md:p-8 rounded-2xl border-2 border-border shadow-lg">
+          {checkingExisting ? (
+            <div
+              role="status"
+              className="py-10 text-center text-muted-foreground"
             >
-              Start free access
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("signin")}
-              className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${mode === "signin" ? "bg-background shadow-sm text-foreground" : "text-muted-foreground"}`}
-            >
-              Sign in
-            </button>
-          </div>
-          {mode !== "admin" ? (
-            <>
-              <div className="text-center mb-6">
-                {mode === "signup" ? (
-                  <>
-                    <div className="w-11 h-11 rounded-xl bg-primary/10 text-primary grid place-items-center mx-auto">
-                      <Clock3 className="w-5 h-5" />
-                    </div>
-                    <h1 className="font-display text-2xl font-semibold mt-3">
-                      Try your first 10 stories free
-                    </h1>
-                    <p className="text-sm text-muted-foreground mt-2">
-                      No payment details are needed while you test the complete
-                      family experience.
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <h1 className="font-display text-2xl font-semibold">
-                      Welcome back
-                    </h1>
-                    <p className="text-sm text-muted-foreground mt-2">
-                      Sign in to continue preserving your family stories.
-                    </p>
-                  </>
-                )}
-              </div>
-              <form onSubmit={submitTrial} className="space-y-4">
-                <div>
-                  <Label htmlFor="email">Email address</Label>
-                  <div className="relative mt-1">
-                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                    <Input
-                      id="email"
-                      type="email"
-                      value={email}
-                      onChange={event => setEmail(event.target.value)}
-                      placeholder="you@example.com"
-                      autoComplete="email"
-                      className="h-12 pl-10 rounded-xl"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <Label htmlFor="password">Create a password</Label>
-                  <Input
-                    id="password"
-                    type="password"
-                    value={password}
-                    onChange={event => setPassword(event.target.value)}
-                    placeholder="At least 8 characters"
-                    autoComplete={
-                      mode === "signup" ? "new-password" : "current-password"
-                    }
-                    className="mt-1 h-12 rounded-xl"
-                    minLength={8}
-                  />
-                </div>
-                <Button
-                  type="submit"
-                  size="lg"
-                  className="h-12 w-full rounded-xl"
-                  disabled={pending}
-                >
-                  {pending ? (
-                    <>
-                      <Loader2 className="w-5 h-5 mr-2 animate-spin" />
-                      Please wait…
-                    </>
-                  ) : mode === "signup" ? (
-                    <>
-                      <UserPlus className="w-5 h-5 mr-2" />
-                      Start My 10 Free Entries
-                    </>
-                  ) : (
-                    <>
-                      <LogIn className="w-5 h-5 mr-2" />
-                      Sign In
-                    </>
-                  )}
-                </Button>
-              </form>
-              <div className="mt-5 flex gap-2 rounded-xl bg-secondary/35 p-3 text-xs text-muted-foreground">
-                <ShieldCheck className="w-4 h-4 text-primary shrink-0" />
-                <p>
-                  Your recordings, photos, and family memories stay private.
-                  Upgrade only when you have used all 10 free story entries.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMode("admin")}
-                className="w-full mt-5 text-xs text-muted-foreground hover:text-foreground transition-colors"
-              >
-                Admin testing login
-              </button>
-            </>
+              <Loader2
+                className="w-6 h-6 animate-spin mx-auto mb-3"
+                aria-hidden="true"
+              />
+              {user ? "Opening your photos…" : "Checking your sign-in…"}
+            </div>
           ) : (
             <>
+              {mode !== "admin" && (
+                <div
+                  role="group"
+                  aria-label="Choose sign-in or create account"
+                  className="flex rounded-xl bg-secondary/40 p-1 mb-6"
+                >
+                  {(["signin", "signup"] as const).map(tab => (
+                    <button
+                      key={tab}
+                      type="button"
+                      disabled={busy}
+                      aria-pressed={mode === tab}
+                      onClick={() => changeMode(tab)}
+                      className={`flex-1 min-h-11 rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-60 ${mode === tab ? "bg-background shadow-sm text-foreground" : "text-muted-foreground"}`}
+                    >
+                      {tab === "signin" ? "Sign in" : "Create free account"}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="text-center mb-6">
                 <h1 className="font-display text-2xl font-semibold">
-                  Admin testing access
+                  {mode === "signup"
+                    ? "Your first 10 stories are free"
+                    : mode === "admin"
+                      ? "Admin testing access"
+                      : "Welcome back"}
                 </h1>
                 <p className="text-sm text-muted-foreground mt-2">
-                  Use the existing administrator credentials.
+                  {mode === "admin"
+                    ? "Use the existing administrator credentials."
+                    : photoEntry
+                      ? "Sign in or create a free account. Then upload your photo and tell its story."
+                      : mode === "signup"
+                        ? "No payment details needed. Start saving your family's photos and stories."
+                        : "Sign in with the email and password you used to create your account."}
                 </p>
               </div>
-              <form onSubmit={submitAdmin} className="space-y-4">
-                <div>
-                  <Label htmlFor="admin-username">Username</Label>
-                  <Input
-                    id="admin-username"
-                    value={adminUsername}
-                    onChange={event => setAdminUsername(event.target.value)}
-                    placeholder="admin"
-                    className="mt-1 h-12 rounded-xl"
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="admin-password">Password</Label>
-                  <Input
-                    id="admin-password"
-                    type="password"
-                    value={adminPassword}
-                    onChange={event => setAdminPassword(event.target.value)}
-                    placeholder="••••••"
-                    className="mt-1 h-12 rounded-xl"
-                  />
-                </div>
-                <Button
-                  type="submit"
-                  size="lg"
-                  className="h-12 w-full rounded-xl"
-                  disabled={pending}
+              {error && (
+                <div
+                  id="login-error"
+                  ref={errorRef}
+                  role="alert"
+                  tabIndex={-1}
+                  className="mb-5 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  {pending ? (
-                    <Loader2 className="w-5 h-5 mr-2 animate-spin" />
-                  ) : (
-                    <LogIn className="w-5 h-5 mr-2" />
+                  <p>{error}</p>
+                  {existingEmail && (
+                    <button
+                      type="button"
+                      onClick={() => changeMode("signin")}
+                      className="mt-2 min-h-11 text-primary underline font-medium"
+                    >
+                      Sign in with this email
+                    </button>
                   )}
-                  Sign in as Admin
-                </Button>
-              </form>
-              <p className="text-center text-xs text-muted-foreground mt-5">
-                Test credentials: <code className="text-primary">admin</code> /{" "}
-                <code className="text-primary">admin</code>
-              </p>
-              <button
-                type="button"
-                onClick={() => setMode("signup")}
-                className="w-full mt-5 text-xs text-muted-foreground hover:text-foreground transition-colors"
-              >
-                Back to client entry access
-              </button>
+                </div>
+              )}
+              {phase === "session-problem" ? (
+                <div className="space-y-3">
+                  <Button
+                    type="button"
+                    className="h-12 w-full rounded-xl"
+                    onClick={retrySession}
+                  >
+                    Check sign-in again
+                  </Button>
+                  <a
+                    className="flex min-h-11 items-center justify-center text-sm text-primary underline"
+                    href={photoEntry ? PHOTO_LOGIN_PATH : "/login"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Open sign-in in a new tab
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      changeMode(mode === "admin" ? "admin" : "signin")
+                    }
+                    className="min-h-11 w-full text-sm text-muted-foreground underline"
+                  >
+                    Back to sign in
+                  </button>
+                  {mode === "signup" && (
+                    <p className="text-sm text-muted-foreground">
+                      Your account was created. Use Sign in if you need to try
+                      again—there's no need to create another account.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <form
+                  onSubmit={submit}
+                  className="space-y-4"
+                  aria-busy={busy}
+                  aria-describedby={error ? "login-error" : undefined}
+                >
+                  <div>
+                    <Label
+                      htmlFor={mode === "admin" ? "admin-username" : "email"}
+                    >
+                      {mode === "admin" ? "Username" : "Email address"}
+                    </Label>
+                    <div className="relative mt-1">
+                      {mode !== "admin" && (
+                        <Mail
+                          aria-hidden="true"
+                          className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground"
+                        />
+                      )}
+                      <Input
+                        id={mode === "admin" ? "admin-username" : "email"}
+                        name={mode === "admin" ? "username" : "email"}
+                        type={mode === "admin" ? "text" : "email"}
+                        inputMode={mode === "admin" ? "text" : "email"}
+                        value={mode === "admin" ? adminUsername : email}
+                        onChange={event => {
+                          mode === "admin"
+                            ? setAdminUsername(event.target.value)
+                            : setEmail(event.target.value);
+                          clearError();
+                        }}
+                        placeholder={
+                          mode === "admin" ? "admin" : "you@example.com"
+                        }
+                        autoComplete="username"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        required
+                        maxLength={320}
+                        readOnly={busy}
+                        className={`h-12 rounded-xl ${mode === "admin" ? "" : "pl-10"}`}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <Label htmlFor={passwordId}>
+                      {mode === "signup" ? "Create a password" : "Password"}
+                    </Label>
+                    <div className="relative mt-1">
+                      <Input
+                        id={passwordId}
+                        name="password"
+                        type={showPassword ? "text" : "password"}
+                        value={passwordValue}
+                        onChange={event => {
+                          mode === "admin"
+                            ? setAdminPassword(event.target.value)
+                            : setPassword(event.target.value);
+                          clearError();
+                        }}
+                        placeholder={
+                          mode === "signup"
+                            ? "At least 8 characters"
+                            : "Your password"
+                        }
+                        autoComplete={
+                          mode === "signup"
+                            ? "new-password"
+                            : "current-password"
+                        }
+                        required
+                        minLength={mode === "signup" ? 8 : 1}
+                        maxLength={128}
+                        readOnly={busy}
+                        aria-describedby={
+                          mode === "signup" ? "password-help" : undefined
+                        }
+                        className="h-12 pr-14 rounded-xl"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setShowPassword(value => !value)}
+                        aria-label={
+                          showPassword ? "Hide password" : "Show password"
+                        }
+                        aria-pressed={showPassword}
+                        className="absolute right-1 top-1 h-10 w-11 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-5 h-5" aria-hidden="true" />
+                        ) : (
+                          <Eye className="w-5 h-5" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                    {mode === "signup" && (
+                      <p
+                        id="password-help"
+                        className="text-xs text-muted-foreground mt-2"
+                      >
+                        Use at least 8 characters. Keep this password for your
+                        next visit.
+                      </p>
+                    )}
+                  </div>
+                  <Button
+                    type="submit"
+                    size="lg"
+                    className="h-12 w-full rounded-xl"
+                    disabled={busy}
+                  >
+                    {busy ? (
+                      <>
+                        <Loader2
+                          className="w-5 h-5 mr-2 animate-spin"
+                          aria-hidden="true"
+                        />
+                        {progress}
+                      </>
+                    ) : mode === "signup" ? (
+                      <>
+                        <UserPlus className="w-5 h-5 mr-2" />
+                        Create My Free Account
+                      </>
+                    ) : (
+                      <>
+                        <LogIn className="w-5 h-5 mr-2" />
+                        {mode === "admin" ? "Sign in as Admin" : "Sign In"}
+                      </>
+                    )}
+                  </Button>
+                  {busy && (
+                    <p role="status" className="sr-only">
+                      {progress}
+                    </p>
+                  )}
+                </form>
+              )}
+              {mode !== "admin" ? (
+                <>
+                  <div className="mt-5 flex gap-2 rounded-xl bg-secondary/35 p-3 text-xs text-muted-foreground">
+                    <ShieldCheck
+                      className="w-4 h-4 text-primary shrink-0"
+                      aria-hidden="true"
+                    />
+                    <p>
+                      Your photos, recordings, and stories stay private. Your
+                      first 10 story entries are free. No payment details
+                      needed.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => changeMode("admin")}
+                    className="min-h-11 w-full mt-3 text-xs text-muted-foreground hover:text-foreground disabled:opacity-60"
+                  >
+                    Admin testing login
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="text-center text-xs text-muted-foreground mt-5">
+                    Test credentials:{" "}
+                    <code className="text-primary">admin</code> /{" "}
+                    <code className="text-primary">admin</code>
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => changeMode("signin")}
+                    className="min-h-11 w-full mt-3 text-sm text-muted-foreground hover:text-foreground disabled:opacity-60"
+                  >
+                    Back to family sign in
+                  </button>
+                </>
+              )}
             </>
           )}
         </Card>

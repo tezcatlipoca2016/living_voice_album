@@ -17,3 +17,7 @@ Make Upload a Photo prominent on the public homepage and signed-in dashboard. Pr
 ## Validation
 
 Add persistent regression tests for photo validation, stable retry identity, write retention/confirmation, and photo-first rendering. Verify interactions with browser tests using isolated or mocked external persistence, never real family data. Run TypeScript and production build checks before saving the checkpoint.
+
+## Smooth sign-in
+
+Sign-in and new-account creation must be easy to distinguish. A returning family member should see a normal email/password sign-in form with correct labels, autofill, readable validation/errors, a show-password control, and clear progress. Users can deliberately switch to free account creation without losing their email or photo-first destination. Avoid duplicate submissions or switching forms during an in-flight login. Already-signed-in visitors should continue straight to the requested photo experience. Confirm that a session is usable before claiming successful login; failures must leave helpful retry guidance instead of a redirect loop. Preserve existing account credentials, admin testing access, privacy, and the safe photo-entry allowlist. Do not claim password-recovery emails, magic links, or social sign-in that have not been configured.

@@ -1,9 +1,9 @@
 import { useAuth } from "@/_core/hooks/useAuth";
-import { startLogin } from "@/const";
+import { getLoginPath } from "@/const";
 import { Button } from "@/components/ui/button";
 import { BookHeart, LogOut, Menu, X } from "lucide-react";
 import { useState } from "react";
-import { Link, useLocation } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 
 const navLinks = [
   { label: "Home", path: "/" },
@@ -15,6 +15,7 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user, logout } = useAuth();
   const [location] = useLocation();
+  const loginPath = getLoginPath(useSearch());
 
   return (
     <div className="min-h-screen flex flex-col bg-paper-texture">
@@ -57,11 +58,7 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
           <div className="hidden md:flex items-center gap-3">
             {user ? (
               <>
-                <Button
-                  asChild
-                  variant="ghost"
-                  className="text-sm font-medium"
-                >
+                <Button asChild variant="ghost" className="text-sm font-medium">
                   <Link href="/dashboard">My Dashboard</Link>
                 </Button>
                 <Button
@@ -76,12 +73,8 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
               </>
             ) : (
               <>
-                <Button
-                  variant="ghost"
-                  onClick={() => startLogin()}
-                  className="text-sm font-medium"
-                >
-                  Sign In
+                <Button asChild variant="ghost" className="text-sm font-medium">
+                  <Link href={loginPath}>Sign In</Link>
                 </Button>
                 <Button asChild className="text-sm font-medium">
                   <Link href="/pricing">Start Your Family Legacy</Link>
@@ -96,7 +89,11 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
             onClick={() => setMobileOpen(!mobileOpen)}
             aria-label="Toggle menu"
           >
-            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            {mobileOpen ? (
+              <X className="w-5 h-5" />
+            ) : (
+              <Menu className="w-5 h-5" />
+            )}
           </button>
         </div>
 
@@ -130,7 +127,10 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
                   </Link>
                   <Button
                     variant="ghost"
-                    onClick={() => { logout(); setMobileOpen(false); }}
+                    onClick={() => {
+                      logout();
+                      setMobileOpen(false);
+                    }}
                     className="justify-start px-4"
                   >
                     <LogOut className="w-4 h-4 mr-2" />
@@ -140,11 +140,13 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
               ) : (
                 <>
                   <Button
+                    asChild
                     variant="ghost"
-                    onClick={() => { startLogin(); setMobileOpen(false); }}
                     className="justify-start px-4"
                   >
-                    Sign In
+                    <Link href={loginPath} onClick={() => setMobileOpen(false)}>
+                      Sign In
+                    </Link>
                   </Button>
                   <Button asChild className="mt-1">
                     <Link href="/pricing" onClick={() => setMobileOpen(false)}>
@@ -175,8 +177,8 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
                 </span>
               </div>
               <p className="text-sm text-muted-foreground leading-relaxed max-w-xs">
-                A bridge between the tactile magic of a physical photo album
-                and permanent, high-fidelity digital audio hosting.
+                A bridge between the tactile magic of a physical photo album and
+                permanent, high-fidelity digital audio hosting.
               </p>
             </div>
 
@@ -214,7 +216,8 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
 
           <div className="mt-10 pt-6 border-t border-border/40 flex flex-col sm:flex-row items-center justify-between gap-3">
             <p className="text-xs text-muted-foreground">
-              &copy; {new Date().getFullYear()} Living Voice Album. Preserving family voices, one page at a time.
+              &copy; {new Date().getFullYear()} Living Voice Album. Preserving
+              family voices, one page at a time.
             </p>
             <p className="text-xs text-muted-foreground">
               Crafted with care for families everywhere.

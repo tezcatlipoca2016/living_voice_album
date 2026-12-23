@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import { Link } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
-import { startLogin } from "@/const";
 
 const bundleFeatures = [
   {
@@ -42,13 +41,7 @@ const bundleFeatures = [
 export default function Pricing() {
   const { user } = useAuth();
 
-  const handleCta = () => {
-    if (!user) {
-      startLogin();
-    } else {
-      window.location.href = "/dashboard";
-    }
-  };
+  const entryPath = user ? "/dashboard" : "/login?mode=signup";
 
   return (
     <PublicLayout>
@@ -75,19 +68,45 @@ export default function Pricing() {
         <div className="container max-w-5xl">
           <div className="grid md:grid-cols-2 gap-6">
             <Card className="p-8 rounded-3xl border-border/70">
-              <p className="text-xs uppercase tracking-[0.15em] text-primary font-semibold">Test the experience</p>
-              <h2 className="font-display text-3xl font-semibold mt-3">10 Free Story Entries</h2>
+              <p className="text-xs uppercase tracking-[0.15em] text-primary font-semibold">
+                Test the experience
+              </p>
+              <h2 className="font-display text-3xl font-semibold mt-3">
+                10 Free Story Entries
+              </h2>
               <p className="font-display text-5xl mt-5">$0</p>
-              <p className="text-sm text-muted-foreground mt-4 leading-relaxed">Record ten audio or video stories, or add ten written memories. There is no time limit and no payment detail during testing.</p>
-              <Button variant="outline" className="mt-7 w-full" onClick={handleCta}>Start Free Access</Button>
+              <p className="text-sm text-muted-foreground mt-4 leading-relaxed">
+                Record ten audio or video stories, or add ten written memories.
+                There is no time limit and no payment detail during testing.
+              </p>
+              <Button asChild variant="outline" className="mt-7 w-full">
+                <Link href={entryPath}>Start Free Access</Link>
+              </Button>
             </Card>
             <Card className="p-8 rounded-3xl border-primary/30 shadow-lg relative overflow-hidden">
-              <div className="absolute top-0 right-0 bg-primary text-primary-foreground text-xs font-semibold px-4 py-2 rounded-bl-xl">Best for building your book</div>
-              <p className="text-xs uppercase tracking-[0.15em] text-primary font-semibold">Entry activation</p>
-              <h2 className="font-display text-3xl font-semibold mt-3">50-Entry Legacy Plan</h2>
+              <div className="absolute top-0 right-0 bg-primary text-primary-foreground text-xs font-semibold px-4 py-2 rounded-bl-xl">
+                Best for building your book
+              </div>
+              <p className="text-xs uppercase tracking-[0.15em] text-primary font-semibold">
+                Entry activation
+              </p>
+              <h2 className="font-display text-3xl font-semibold mt-3">
+                50-Entry Legacy Plan
+              </h2>
               <p className="font-display text-5xl mt-5">$50</p>
-              <p className="text-sm text-muted-foreground mt-4 leading-relaxed">Includes 50 total story entries for a single family book, plus transcripts, AI story tools, layouts, private sharing, and export.</p>
-              <Button className="mt-7 w-full" onClick={() => { window.location.href = user ? "/upgrade" : "/login"; }}>Activate 50 Entries <ArrowRight className="ml-2 w-4 h-4" /></Button>
+              <p className="text-sm text-muted-foreground mt-4 leading-relaxed">
+                Includes 50 total story entries for a single family book, plus
+                transcripts, AI story tools, layouts, private sharing, and
+                export.
+              </p>
+              <Button
+                className="mt-7 w-full"
+                onClick={() => {
+                  window.location.href = user ? "/upgrade" : "/login";
+                }}
+              >
+                Activate 50 Entries <ArrowRight className="ml-2 w-4 h-4" />
+              </Button>
             </Card>
           </div>
         </div>
@@ -150,12 +169,14 @@ export default function Pricing() {
               {/* CTA */}
               <div className="mt-10">
                 <Button
-                  onClick={handleCta}
+                  asChild
                   size="lg"
                   className="w-full text-base py-6 h-auto rounded-2xl shadow-lg hover:shadow-xl transition-all"
                 >
-                  Select This Package & Start Recording
-                  <ArrowRight className="ml-2 w-4 h-4" />
+                  <Link href={entryPath}>
+                    Select This Package & Start Recording
+                    <ArrowRight className="ml-2 w-4 h-4" />
+                  </Link>
                 </Button>
               </div>
             </div>

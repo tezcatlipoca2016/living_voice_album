@@ -39,10 +39,13 @@ export function getSessionCookieOptions(
   //       ? hostname
   //       : undefined;
 
+  const secure = isSecureRequest(req);
   return {
     httpOnly: true,
     path: "/",
-    sameSite: "none",
-    secure: isSecureRequest(req),
+    // SameSite=None requires Secure. Plain HTTP local testing needs Lax;
+    // browser-facing HTTPS (including a forwarded Preview) keeps None/Secure.
+    sameSite: secure ? "none" : "lax",
+    secure,
   };
 }

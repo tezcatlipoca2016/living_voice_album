@@ -1,5 +1,6 @@
 import { trpc } from "@/lib/trpc";
-import { COOKIE_NAME, UNAUTHED_ERR_MSG } from "@shared/const";
+import { getAuthHeaders, getLoginPath } from "@/const";
+import { UNAUTHED_ERR_MSG } from "@shared/const";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink, TRPCClientError } from "@trpc/client";
 import { createRoot } from "react-dom/client";
@@ -20,7 +21,7 @@ const redirectToLoginIfUnauthorized = (error: unknown) => {
   // Keep email/password access available when a saved session expires.
   if (window.location.pathname === "/login") return;
 
-  window.location.assign("/login");
+  window.location.assign(getLoginPath(window.location.search));
 };
 
 queryClient.getQueryCache().subscribe(event => {
@@ -44,25 +45,8 @@ const trpcClient = trpc.createClient({
     httpBatchLink({
       url: "/api/trpc",
       transformer: superjson,
-      headers() {
-        // Preview auto-login fallback: when the browser blocks iframe cookies
-        // (Safari ITP / private browsing / WebView), the runtime mirrors the
-        // session into sessionStorage so we can forward it as a Bearer token.
-        // The regular OAuth cookie flow keeps working and takes priority server-side.
-        try {
-          const raw = sessionStorage.getItem("manus-cookie");
-          if (raw) {
-            const prefix = `${COOKIE_NAME}=`;
-            const pair = raw.split(";").find(s => s.trim().startsWith(prefix));
-            const token = pair?.trim().slice(prefix.length);
-            if (token) {
-              return { Authorization: `Bearer ${token}` };
-            }
-          }
-        } catch {
-          // sessionStorage unavailable
-        }
-        return {};
+      headers({ opList }) {
+        return getAuthHeaders(opList);
       },
       fetch(input, init) {
         return globalThis.fetch(input, {
