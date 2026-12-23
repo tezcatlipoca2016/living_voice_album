@@ -183,3 +183,25 @@ Memory Lane was independently tested with an 11-second synthetic recording. Its 
 Family Mode's Add a Photo uploaded a clearly marked synthetic PNG to existing chapter 360001, without creating a new entry. Read Our Book opened the real flipbook and turned from the cover to a saved story containing that photo, transcript, and QR. Full dashboard access and existing editing tools remain available. The mode preference is account-scoped; only preference metadata, never recording media, uses localStorage.
 
 This phase supersedes Phase 16's tab-only recovery limitation. Local recovery is still best-effort: cleared/evicted browser storage, shared-device access, device loss, the last browser-unemitted chunk, and unfinished media containers can prevent complete playback/recovery. Active-journal coordination is same-page, not a cross-tab recording lease. Physical microphone/camera, Safari hardware, and real speech-recognition permission behavior still need device testing. The verified checkpoint is distinct from publishing the public domains.
+
+## Phase 18: Photo-first family storytelling — December 23, 2026
+
+- [x] Make Upload a Photo the public primary action and preserve that destination through existing sign-in.
+- [x] Open the family photo flow first; no interview question or book-title setup before selecting a photo.
+- [x] Create a default family book only on explicit upload when the signed-in account has no books; preserve confirmed project identity and reject query-failure-based creation.
+- [x] Give every selected image its own stable chapter, with supported-format/size validation, local preview, failed-upload retention, same-chapter retry, and saved-only success messages.
+- [x] Keep the photo visible beside Speak about it and Type its story, with friendly optional questions and custom questions.
+- [x] Reuse the protected recorder and exact Press to Start Talking button; separately typed stories survive recording/transcription and failed text saves.
+- [x] Block ordinary navigation while photo upload, recording, or unsaved writing needs attention; offer explicit retry/discard controls.
+- [x] Reopen saved photo memories; show a simple book-reader dialog without advanced production settings.
+- [x] Include written photo text in flipbook, PDF (including continuation pages), scoped family shares, Memory Lane, and print readiness without requiring voice capture.
+- [x] Restore managed runtime and route manifest under the new management system; provide the missing existing-stack Docker deployment definition and project branding from existing album artwork.
+- [x] Preserve existing private access, admin testing, allowance semantics, recording recovery, book tools, and advanced features; no database migration or billing change.
+
+### Validation
+
+291 Vitest tests across 20 files pass, including photo validation and per-image retry identity, default-book explicit-creation/concurrency guards, allowlisted login destinations, text-save confirmation, ownership, storage extensions, written-story Memory Lane inclusion, and complete print-text pagination. TypeScript, production build, and diff whitespace checks pass. Existing large JavaScript bundle and package-manager configuration warnings remain.
+
+Browser interaction tests used a fail-closed in-page tRPC stand-in: no real family database or object-storage writes were made. Verified first photo-upload failure followed by successful retry to the same synthetic chapter 990001; image and both story choices visible; text-save failure retains words and blocks navigation, then retry confirms save; custom question and answer-in-writing retain the same image; real MediaRecorder synthetic audio capture while the photo stays visible, with mode switching blocked, records/saves to that same chapter while preserving typed photo text. All synthetic audio tracks were stopped, AudioContexts closed, fetch/getUserMedia overrides removed, and the page reloaded afterward. These browser checks validate interaction and transport coordination, not live storage-service or transcription-service availability. Existing/new router tests exercise real procedures with mocked external persistence.
+
+Physical microphone/camera and Safari/private-storage behavior remain real-device checks. Photo-upload failures and unsaved typed edits are retained in the current tab with leave warnings, not durable cross-reload photo/text journals. Existing IndexedDB recovery remains specific to recordings. A saved checkpoint is distinct from confirmed deployment; automatic publication is controlled by the existing project setting.

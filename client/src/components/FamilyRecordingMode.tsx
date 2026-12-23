@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { RecordingPortal } from "@/components/RecordingPortal";
 import { BookFlipbookPreview } from "@/components/BookFlipbookPreview";
+import { PhotoStoryFlow } from "@/components/PhotoStoryFlow";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -63,9 +64,6 @@ export function FamilyRecordingMode({
   const [chapterId, setChapterId] = useState<number | undefined>(
     initialChapter?.id
   );
-  const [photoChapterId, setPhotoChapterId] = useState<number | undefined>(
-    chapters.find(chapter => !chapter.photoUrl)?.id ?? chapters[0]?.id
-  );
   const [preparedChapter, setPreparedChapter] = useState<Chapter | null>(null);
   const [busy, setBusy] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -98,7 +96,7 @@ export function FamilyRecordingMode({
     setAction(next);
     setPrepareError(null);
     if (next === "read") setScreen("read");
-    else if (next === "photo" && chapters.length) setScreen("photo");
+    else if (next === "photo") setScreen("photo");
     else setScreen("question");
   };
   const prepare = async () => {
@@ -341,45 +339,14 @@ export function FamilyRecordingMode({
         </Card>
       )}
       {screen === "photo" && (
-        <Card className="p-6 md:p-10 space-y-6 max-w-2xl mx-auto rounded-3xl">
-          <h2 className="font-display text-3xl font-semibold">
-            Which story is this photo for?
-          </h2>
-          <div className="space-y-2">
-            <Label htmlFor="family-photo-story">Story in your book</Label>
-            <select
-              id="family-photo-story"
-              className="w-full min-h-14 border rounded-xl bg-background p-3 text-base"
-              value={photoChapterId ?? chapters[0]?.id}
-              onChange={event => setPhotoChapterId(Number(event.target.value))}
-            >
-              {chapters.map(chapter => (
-                <option key={chapter.id} value={chapter.id}>
-                  {chapter.promptText}
-                  {chapter.photoUrl ? " (has a photo)" : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-          <Button
-            size="lg"
-            className="w-full min-h-14 text-lg"
-            onClick={() => {
-              setChapterId(photoChapterId ?? chapters[0]?.id);
-              setScreen("capture");
-            }}
-          >
-            Add photo to this story
-          </Button>
-          <Button
-            variant="outline"
-            size="lg"
-            className="w-full min-h-12 text-base"
-            onClick={() => setScreen("question")}
-          >
-            Start a new photo story instead
-          </Button>
-        </Card>
+        <PhotoStoryFlow
+          projectId={project.id}
+          chapters={chapters}
+          prompts={prompts}
+          disabled={disabled}
+          onChaptersUpdated={onChaptersUpdated}
+          onBusyChange={handleBusyChange}
+        />
       )}
       {screen === "capture" && (
         <RecordingPortal

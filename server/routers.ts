@@ -528,7 +528,7 @@ Return the questions as a JSON object with this exact structure:
         if (!project) throw new Error("Not authorized");
 
         const buffer = Buffer.from(input.photoData, "base64");
-        const ext = input.contentType === "image/png" ? "png" : "jpg";
+        const ext = ({ "image/png": "png", "image/webp": "webp", "image/gif": "gif" } as Record<string, string>)[input.contentType] ?? "jpg";
         const { key, url } = await storagePut(
           `projects/${chapter.projectId}/chapters/${chapter.id}/photo.${ext}`,
           buffer,
@@ -1711,6 +1711,7 @@ Return the result as a JSON object with this exact structure:
           chapterTitle: chapter.chapterTitle,
           chapterSummary: chapter.chapterSummary,
           transcript: chapter.transcript,
+          photoCaption: chapter.photoCaption,
           mediaType: chapter.mediaType,
           durationSeconds: chapter.durationSeconds,
           photoUrl: chapter.photoKey ? await storageGetSignedUrl(chapter.photoKey) : null,
@@ -1777,8 +1778,8 @@ Return the result as a JSON object with this exact structure:
 
         // A recording participates immediately, even when transcription is unavailable.
         // Read existing metadata only; never create a second, separately counted story.
-        for (const chapter of recordedChapters) {
-          const text = [chapter.chapterTitle, chapter.chapterSummary, chapter.promptText, chapter.transcript].filter(Boolean).join(" ");
+        for (const chapter of chapters.filter(chapter => chapter.mediaUrl || chapter.photoCaption?.trim())) {
+          const text = [chapter.chapterTitle, chapter.chapterSummary, chapter.promptText, chapter.photoCaption, chapter.transcript].filter(Boolean).join(" ");
           for (const keyword of fallbackKeywords(text)) {
             wordCounts[keyword] = (wordCounts[keyword] || 0) + 1;
           }

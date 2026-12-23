@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FamilyRecordingMode } from "@/components/FamilyRecordingMode";
 import { RecordingPortal } from "@/components/RecordingPortal";
+import { PhotoStoryFlow } from "@/components/PhotoStoryFlow";
 
 const mocks = vi.hoisted(() => ({
   createChapter: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock("@/lib/trpc", () => {
         uploadRecording: { useMutation: mutation },
         updatePhoto: { useMutation: mutation },
         saveTranscript: { useMutation: mutation },
+        updateStoryMetadata: { useMutation: mutation },
         transcribe: { useMutation: mutation },
         generateTitleSummary: { useMutation: mutation },
       },
@@ -132,6 +134,51 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("family recording UI", () => {
+  it("starts the photo flow with upload, without question or book-name setup", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(PhotoStoryFlow, {
+        chapters: [],
+        onBusyChange: vi.fn(),
+        onChaptersUpdated: vi.fn(),
+      })
+    );
+    expect(html).toContain("Upload a photo. Tell its story.");
+    expect(html).toContain("Upload a Photo");
+    expect(html).toContain('type="file"');
+    expect(html).not.toContain("Which story is this photo for?");
+    expect(html).not.toContain("Book Title");
+    expect(mocks.createChapter).not.toHaveBeenCalled();
+  });
+  it("keeps a selected photo visible with both story choices and optional questions", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(PhotoStoryFlow, {
+        projectId: 7,
+        chapters: [{ ...chapter, photoUrl: "/family.png" }],
+        initialChapterId: chapter.id,
+        onBusyChange: vi.fn(),
+        onChaptersUpdated: vi.fn(),
+      })
+    );
+    expect(html).toContain('src="/family.png"');
+    expect(html).toContain("Speak about it");
+    expect(html).toContain("Type its story");
+    expect(html).toContain("Who is in this photo");
+    expect(html).toContain("Or ask your own question");
+    expect(mocks.createChapter).not.toHaveBeenCalled();
+  });
+  it("shows the photo-story recorder without duplicate photo upload or chapter setup", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(RecordingPortal, {
+        ...portalProps,
+        simplified: true,
+        photoStory: true,
+      })
+    );
+    expect(html).toContain("Press to Start Talking");
+    expect(html).not.toContain("Upload Photo");
+    expect(html).not.toContain("Story Prompt");
+    expect(html).not.toContain("More options");
+  });
   it("offers exactly the three primary family choices with large controls, without creating chapters", () => {
     const html = renderToStaticMarkup(
       React.createElement(FamilyRecordingMode, props)

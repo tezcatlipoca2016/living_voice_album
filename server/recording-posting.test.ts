@@ -442,6 +442,15 @@ describe("ownership enforcement", () => {
 });
 
 describe("recording word cloud without source-memory duplication", () => {
+  it("includes written photo stories without requiring a recording or duplicate memory", async () => {
+    state.chapter.photoUrl = "/zoo.png";
+    state.chapter.photoCaption = "Grandpa visited the giraffes at the zoo.";
+    const result = await caller().wordCloud.get({ projectId: 10 });
+    expect(result.words.some(word => word.text === "giraffes")).toBe(true);
+    expect(result.totalRecordings).toBe(0);
+    expect(result.totalMemories).toBe(0);
+    expect(db.createMemory).not.toHaveBeenCalled();
+  });
   it("includes metadata from saved recordings even without transcription, but not empty drafts", async () => {
     let result = await caller().wordCloud.get({ projectId: 10 });
     expect(result.totalRecordings).toBe(0);

@@ -14,19 +14,23 @@ import {
 } from "lucide-react";
 import { Link } from "wouter";
 import { useState, useEffect, useCallback } from "react";
+import { PHOTO_ENTRY_PATH } from "@/lib/photoEntryNavigation";
 
 const heroSlides = [
   {
     image: "/manus-storage/hero-book-open_686fe705.jpg",
-    caption: "A premium hardcover book — each page a memory, each QR code a voice.",
+    caption:
+      "A premium hardcover book — each page a memory, each QR code a voice.",
   },
   {
     image: "/manus-storage/hero-qr-scan_6d799491.jpg",
-    caption: "Scan the page with any phone and hear the story behind the photo.",
+    caption:
+      "Scan the page with any phone and hear the story behind the photo.",
   },
   {
     image: "/manus-storage/hero-book-stack_e907e9ce.jpg",
-    caption: "Beautifully crafted, gold-foil stamped, and shipped to your door.",
+    caption:
+      "Beautifully crafted, gold-foil stamped, and shipped to your door.",
   },
 ];
 
@@ -35,11 +39,11 @@ function HeroSlideshow() {
   const [isPaused, setIsPaused] = useState(false);
 
   const next = useCallback(() => {
-    setCurrent((prev) => (prev + 1) % heroSlides.length);
+    setCurrent(prev => (prev + 1) % heroSlides.length);
   }, []);
 
   const prev = useCallback(() => {
-    setCurrent((prev) => (prev - 1 + heroSlides.length) % heroSlides.length);
+    setCurrent(prev => (prev - 1 + heroSlides.length) % heroSlides.length);
   }, []);
 
   useEffect(() => {
@@ -80,7 +84,14 @@ function HeroSlideshow() {
         className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/20 backdrop-blur-sm hover:bg-white/30 transition-all flex items-center justify-center text-white"
         aria-label="Previous slide"
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
           <path d="M15 18l-6-6 6-6" />
         </svg>
       </button>
@@ -89,7 +100,14 @@ function HeroSlideshow() {
         className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/20 backdrop-blur-sm hover:bg-white/30 transition-all flex items-center justify-center text-white"
         aria-label="Next slide"
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
           <path d="M9 18l6-6-6-6" />
         </svg>
       </button>
@@ -133,28 +151,42 @@ export default function Home() {
               </div>
 
               <h1 className="font-display text-4xl sm:text-5xl md:text-6xl font-semibold leading-[1.1] tracking-tight text-foreground">
-                Keep Their Voice Alive
+                Upload a photo.
                 <br />
-                <span className="text-gradient-heritage italic">in the Pages of Time.</span>
+                <span className="text-gradient-heritage italic">
+                  Tell its story.
+                </span>
+                <br />
+                Keep it together.
               </h1>
 
               <p className="text-lg md:text-xl text-muted-foreground leading-relaxed max-w-xl mx-auto lg:mx-0 font-light">
-                Create a beautiful, printed family photo book embedded with custom
-                QR codes. Flip through the memories, scan the page, and hear your
-                grandparents share their own stories in their own words.
+                Start with one family photo, then speak or type the memory
+                behind it. Friendly questions help the stories come back — no
+                book title or interview setup needed. Sign in to save your
+                photos and stories privately, ready for a family book you can
+                read, hear, and share.
               </p>
 
               <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4 mt-2">
-                <Button asChild size="lg" className="text-base px-8 py-6 h-auto rounded-full shadow-lg hover:shadow-xl transition-all">
-                  <Link href="/pricing">
-                    Start Your Family Legacy
+                <Button
+                  asChild
+                  size="lg"
+                  className="text-base px-8 py-6 h-auto rounded-full shadow-lg hover:shadow-xl transition-all"
+                >
+                  <Link href={PHOTO_ENTRY_PATH}>
+                    <Camera className="mr-2 w-5 h-5" />
+                    Upload a Photo
                     <ArrowRight className="ml-2 w-4 h-4" />
                   </Link>
                 </Button>
-                <Button asChild variant="ghost" size="lg" className="text-base px-8 py-6 h-auto rounded-full">
-                  <Link href="/how-it-works">
-                    See How It Works
-                  </Link>
+                <Button
+                  asChild
+                  variant="ghost"
+                  size="lg"
+                  className="text-base px-8 py-6 h-auto rounded-full"
+                >
+                  <Link href="/how-it-works">See How It Works</Link>
                 </Button>
               </div>
             </div>
@@ -222,7 +254,8 @@ export default function Home() {
               <div className="flex items-center gap-3 mt-2">
                 <QrCode className="w-5 h-5 text-primary/60" />
                 <p className="text-sm text-muted-foreground">
-                  Each page carries a QR code linking to the recorded story behind the photo.
+                  Each page carries a QR code linking to the recorded story
+                  behind the photo.
                 </p>
               </div>
             </div>
@@ -238,32 +271,32 @@ export default function Home() {
               How It Works
             </span>
             <h2 className="font-display text-3xl md:text-4xl lg:text-5xl font-semibold mt-3 text-foreground">
-              Three Simple Steps to a Lasting Legacy
+              One photo. A story only you can tell.
             </h2>
           </div>
 
           <div className="grid md:grid-cols-3 gap-8 lg:gap-12">
             {[
               {
-                icon: Mic,
+                icon: Camera,
                 step: "01",
-                title: "Record",
+                title: "Upload a Photo",
                 description:
-                  "Grandparents log into our simple portal to record short stories using simple, guided prompts.",
+                  "Choose a family photo, old or new. No need to name a book or prepare a question first.",
               },
               {
-                icon: Camera,
+                icon: Mic,
                 step: "02",
-                title: "Upload",
+                title: "Tell Its Story",
                 description:
-                  "Family members upload corresponding historic or recent photos to accompany each story.",
+                  "Keep the photo in view while you speak or type. Optional questions about who, where, and what happened help you remember.",
               },
               {
                 icon: Printer,
                 step: "03",
-                title: "Print & Ship",
+                title: "Keep It Together",
                 description:
-                  "We dynamically generate a premium hardcover book with integrated QR codes and drop-ship it directly to your home.",
+                  "Save the photo and its story in your private family book. Read it together or make a printed keepsake with QR-linked voices.",
               },
             ].map((item, idx) => (
               <Card
@@ -287,9 +320,13 @@ export default function Home() {
           </div>
 
           <div className="text-center mt-12">
-            <Button asChild size="lg" className="text-base px-8 py-6 h-auto rounded-full shadow-lg hover:shadow-xl transition-all">
-              <Link href="/pricing">
-                Start Your Family Legacy
+            <Button
+              asChild
+              size="lg"
+              className="text-base px-8 py-6 h-auto rounded-full shadow-lg hover:shadow-xl transition-all"
+            >
+              <Link href={PHOTO_ENTRY_PATH}>
+                Upload a Photo
                 <ArrowRight className="ml-2 w-4 h-4" />
               </Link>
             </Button>
@@ -315,9 +352,13 @@ export default function Home() {
               forever.
             </p>
             <div className="mt-10">
-              <Button asChild size="lg" className="text-base px-8 py-6 h-auto rounded-full shadow-lg hover:shadow-xl transition-all">
-                <Link href="/pricing">
-                  Start Your Family Legacy
+              <Button
+                asChild
+                size="lg"
+                className="text-base px-8 py-6 h-auto rounded-full shadow-lg hover:shadow-xl transition-all"
+              >
+                <Link href={PHOTO_ENTRY_PATH}>
+                  Upload a Photo
                   <ArrowRight className="ml-2 w-4 h-4" />
                 </Link>
               </Button>

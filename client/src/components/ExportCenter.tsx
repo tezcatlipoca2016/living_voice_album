@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { filenamePart, getExportEligibility } from "@/lib/exportUtils";
 import { trpc } from "@/lib/trpc";
 import { paginateTimelineEntries, type TimelineExportEntry } from "@/lib/timelineExportUtils";
+import { photoStoryPrintableText, paginateStoryLines } from "@/lib/photoStoryPrint";
 
 type ExportChapter = {
   id: number;
@@ -21,6 +22,7 @@ type ExportChapter = {
   mediaType: "audio" | "video" | null;
   durationSeconds: number | null;
   transcript: string | null;
+  photoCaption?: string | null;
   chapterTitle: string | null;
   chapterSummary: string | null;
   qrCodeUrl: string | null;
@@ -106,9 +108,22 @@ async function fetchEmbeddedImage(pdf: PDFDocument, url: string) {
     if (!response.ok) return null;
     const bytes = await response.arrayBuffer();
     const contentType = response.headers.get("content-type") || "";
-    if (contentType.includes("png") || url.toLowerCase().includes(".png")) return pdf.embedPng(bytes);
-    if (contentType.includes("jpeg") || contentType.includes("jpg") || /\.jpe?g($|\?)/i.test(url)) return pdf.embedJpg(bytes);
-    return null;
+    const signature = new Uint8Array(bytes);
+    if (signature[0] === 0x89 && signature[1] === 0x50 && signature[2] === 0x4e && signature[3] === 0x47) return await pdf.embedPng(bytes);
+    if (signature[0] === 0xff && signature[1] === 0xd8) return await pdf.embedJpg(bytes);
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: contentType }));
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      if (!context) return null;
+      context.drawImage(bitmap, 0, 0);
+      const png = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
+      return png ? await pdf.embedPng(await png.arrayBuffer()) : null;
+    } finally {
+      bitmap.close();
+    }
   } catch {
     return null;
   }
@@ -226,9 +241,10 @@ export function ExportCenter({ project, chapters }: ExportCenterProps) {
         }
 
         const transcriptStart = chapter.photoUrl ? 268 : contentStart - 12;
-        const transcript = chapter.transcript || "This chapter is waiting for its spoken story.";
+        const transcript = photoStoryPrintableText(chapter) || "This photo is waiting for its story.";
+        const storyPages = paginateStoryLines(wrapText(transcript, serif, 10.5, 388));
         page.drawText("THE STORY", { x: MARGIN, y: transcriptStart, size: 8, font: sans, color: rgb(0.54, 0.24, 0.18) });
-        drawLines(page, wrapText(transcript, serif, 10.5, 388), serif, MARGIN, transcriptStart - 20, 10.5, rgb(0.2, 0.16, 0.13), 12);
+        drawLines(page, storyPages[0], serif, MARGIN, transcriptStart - 20, 10.5, rgb(0.2, 0.16, 0.13));
 
         if (chapter.mediaUrl) {
           try {
@@ -242,6 +258,13 @@ export function ExportCenter({ project, chapters }: ExportCenterProps) {
           }
         }
         page.drawText(`Living Voice Album  •  Chapter ${pageNumber}`, { x: MARGIN, y: 35, size: 8, font: sans, color: rgb(0.47, 0.31, 0.2) });
+        for (const lines of storyPages.slice(1)) {
+          const continuation = pdf.addPage(LETTER);
+          continuation.drawRectangle({ x: 0, y: 0, width: LETTER[0], height: LETTER[1], color: rgb(0.99, 0.975, 0.94) });
+          continuation.drawText("THE STORY - CONTINUED", { x: MARGIN, y: 744, size: 8, font: sans, color: rgb(0.54, 0.24, 0.18) });
+          drawLines(continuation, lines, serif, MARGIN, 710, 10.5, rgb(0.2, 0.16, 0.13));
+          continuation.drawText(`Living Voice Album  •  Chapter ${pageNumber}`, { x: MARGIN, y: 35, size: 8, font: sans, color: rgb(0.47, 0.31, 0.2) });
+        }
       }
 
       const bytes = await pdf.save();

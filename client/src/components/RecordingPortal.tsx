@@ -60,6 +60,7 @@ interface RecordingPortalProps {
   onBusyChange?: (busy: boolean) => void;
   simplified?: boolean;
   initialAction?: "record" | "photo";
+  photoStory?: boolean;
   disabled?: boolean;
 }
 
@@ -71,12 +72,13 @@ export function RecordingPortal({
   onBusyChange,
   simplified = false,
   initialAction = "record",
+  photoStory = false,
   disabled = false,
 }: RecordingPortalProps) {
   const utils = trpc.useUtils();
   const { user } = useAuth();
   const [showMoreOptions, setShowMoreOptions] = useState(false);
-  const advancedVisible = !simplified || showMoreOptions;
+  const advancedVisible = !photoStory && (!simplified || showMoreOptions);
   const [savedChapterId, setSavedChapterId] = useState<number | null>(null);
   const [savedPhotoChapterId, setSavedPhotoChapterId] = useState<number | null>(
     null
@@ -351,6 +353,13 @@ export function RecordingPortal({
       photoLockRef.current
     )
       return;
+    if (
+      currentChapter.mediaUrl &&
+      !window.confirm(
+        "Replace the recording for this story? The new recording and its transcript will replace the saved recording. Your photo and separately written photo story will stay."
+      )
+    )
+      return;
     startLockRef.current = true;
     setIsRequesting(true);
     busyRef.current = true;
@@ -498,7 +507,7 @@ export function RecordingPortal({
 
   return (
     <div className="flex flex-col gap-8">
-      {simplified && (
+      {simplified && !photoStory && (
         <div className="flex justify-center">
           <Button
             variant="outline"
@@ -543,104 +552,106 @@ export function RecordingPortal({
         </div>
       )}
       {/* ─── Prompt Carousel ─── */}
-      <div className="flex flex-col items-center">
-        {/* Progress indicator */}
-        {advancedVisible && (
-          <>
-            <div className="flex items-center gap-2 mb-6">
-              <span className="text-lg font-semibold text-foreground">
-                Chapter {currentIdx + 1}
-              </span>
-              <span className="text-muted-foreground">
-                of {chapters.length}
-              </span>
-            </div>
-
-            {/* Navigation arrows */}
-            <div className="flex items-center gap-4 mb-6">
-              <button
-                onClick={goPrev}
-                disabled={isBusy || currentIdx === 0}
-                className="flex items-center justify-center w-12 h-12 rounded-full border-2 border-border hover:border-primary hover:bg-primary/5 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
-                aria-label="Previous prompt"
-              >
-                <ChevronLeft className="w-6 h-6" />
-              </button>
-
-              {/* Dot indicators */}
-              <div className="flex items-center gap-1.5">
-                {chapters.map((ch, i) => (
-                  <button
-                    key={ch.id}
-                    onClick={() => selectChapter(i)}
-                    disabled={isBusy}
-                    className={`h-2.5 rounded-full transition-all ${
-                      i === currentIdx
-                        ? "w-8 bg-primary"
-                        : ch.status === "complete"
-                          ? "w-2.5 bg-primary/40"
-                          : "w-2.5 bg-border"
-                    }`}
-                    aria-label={`Go to chapter ${i + 1}`}
-                  />
-                ))}
+      {!photoStory && (
+        <div className="flex flex-col items-center">
+          {/* Progress indicator */}
+          {advancedVisible && (
+            <>
+              <div className="flex items-center gap-2 mb-6">
+                <span className="text-lg font-semibold text-foreground">
+                  Chapter {currentIdx + 1}
+                </span>
+                <span className="text-muted-foreground">
+                  of {chapters.length}
+                </span>
               </div>
 
-              <button
-                onClick={goNext}
-                disabled={isBusy || currentIdx === chapters.length - 1}
-                className="flex items-center justify-center w-12 h-12 rounded-full border-2 border-border hover:border-primary hover:bg-primary/5 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
-                aria-label="Next prompt"
-              >
-                <ChevronRight className="w-6 h-6" />
-              </button>
-            </div>
-          </>
-        )}
+              {/* Navigation arrows */}
+              <div className="flex items-center gap-4 mb-6">
+                <button
+                  onClick={goPrev}
+                  disabled={isBusy || currentIdx === 0}
+                  className="flex items-center justify-center w-12 h-12 rounded-full border-2 border-border hover:border-primary hover:bg-primary/5 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+                  aria-label="Previous prompt"
+                >
+                  <ChevronLeft className="w-6 h-6" />
+                </button>
 
-        {/* Prompt card */}
-        <div className="w-full max-w-2xl rounded-3xl border-2 border-border bg-card shadow-sm p-8 md:p-12 text-center">
-          {/* Category badge */}
-          <div className="inline-flex items-center px-4 py-1.5 rounded-full bg-primary/8 border border-primary/15 mb-6">
-            <span className="text-sm font-semibold text-primary uppercase tracking-wider">
-              Story Prompt
-            </span>
-          </div>
+                {/* Dot indicators */}
+                <div className="flex items-center gap-1.5">
+                  {chapters.map((ch, i) => (
+                    <button
+                      key={ch.id}
+                      onClick={() => selectChapter(i)}
+                      disabled={isBusy}
+                      className={`h-2.5 rounded-full transition-all ${
+                        i === currentIdx
+                          ? "w-8 bg-primary"
+                          : ch.status === "complete"
+                            ? "w-2.5 bg-primary/40"
+                            : "w-2.5 bg-border"
+                      }`}
+                      aria-label={`Go to chapter ${i + 1}`}
+                    />
+                  ))}
+                </div>
 
-          {/* Prompt text — large, high-contrast */}
-          <p className="font-display text-3xl md:text-4xl lg:text-5xl font-medium text-foreground leading-tight">
-            "{currentChapter.promptText}"
-          </p>
+                <button
+                  onClick={goNext}
+                  disabled={isBusy || currentIdx === chapters.length - 1}
+                  className="flex items-center justify-center w-12 h-12 rounded-full border-2 border-border hover:border-primary hover:bg-primary/5 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+                  aria-label="Next prompt"
+                >
+                  <ChevronRight className="w-6 h-6" />
+                </button>
+              </div>
+            </>
+          )}
 
-          {/* Status indicators */}
-          <div className="flex items-center justify-center gap-6 mt-8">
-            <div className="flex items-center gap-2">
-              {currentChapter.photoUrl ? (
-                <CheckCircle2 className="w-5 h-5 text-primary" />
-              ) : (
-                <AlertCircle className="w-5 h-5 text-muted-foreground/50" />
-              )}
-              <span
-                className={`text-sm font-medium ${currentChapter.photoUrl ? "text-primary" : "text-muted-foreground"}`}
-              >
-                Photo
+          {/* Prompt card */}
+          <div className="w-full max-w-2xl rounded-3xl border-2 border-border bg-card shadow-sm p-8 md:p-12 text-center">
+            {/* Category badge */}
+            <div className="inline-flex items-center px-4 py-1.5 rounded-full bg-primary/8 border border-primary/15 mb-6">
+              <span className="text-sm font-semibold text-primary uppercase tracking-wider">
+                Story Prompt
               </span>
             </div>
-            <div className="flex items-center gap-2">
-              {currentChapter.mediaUrl ? (
-                <CheckCircle2 className="w-5 h-5 text-primary" />
-              ) : (
-                <AlertCircle className="w-5 h-5 text-muted-foreground/50" />
-              )}
-              <span
-                className={`text-sm font-medium ${currentChapter.mediaUrl ? "text-primary" : "text-muted-foreground"}`}
-              >
-                Recording
-              </span>
+
+            {/* Prompt text — large, high-contrast */}
+            <p className="font-display text-3xl md:text-4xl lg:text-5xl font-medium text-foreground leading-tight">
+              "{currentChapter.promptText}"
+            </p>
+
+            {/* Status indicators */}
+            <div className="flex items-center justify-center gap-6 mt-8">
+              <div className="flex items-center gap-2">
+                {currentChapter.photoUrl ? (
+                  <CheckCircle2 className="w-5 h-5 text-primary" />
+                ) : (
+                  <AlertCircle className="w-5 h-5 text-muted-foreground/50" />
+                )}
+                <span
+                  className={`text-sm font-medium ${currentChapter.photoUrl ? "text-primary" : "text-muted-foreground"}`}
+                >
+                  Photo
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {currentChapter.mediaUrl ? (
+                  <CheckCircle2 className="w-5 h-5 text-primary" />
+                ) : (
+                  <AlertCircle className="w-5 h-5 text-muted-foreground/50" />
+                )}
+                <span
+                  className={`text-sm font-medium ${currentChapter.mediaUrl ? "text-primary" : "text-muted-foreground"}`}
+                >
+                  Recording
+                </span>
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* ─── Video Preview (only when recording video) ─── */}
       {recordingMode === "video" && isRecording && (
@@ -926,58 +937,60 @@ export function RecordingPortal({
         )}
 
       {/* ─── Photo Upload ─── */}
-      <div className="flex flex-col items-center gap-4 pt-4 border-t border-border/40">
-        <h3 className="text-lg font-semibold text-foreground">
-          {simplified ? "Add a Photo" : "Add a Photo for This Chapter"}
-        </h3>
-        {isPhotoSaving && (
-          <p role="status" className="text-base flex items-center gap-2">
-            <Loader2 className="w-5 h-5 animate-spin" />
-            Uploading your photo — please keep this page open.
-          </p>
-        )}
-        {savedPhotoChapterId === currentChapter.id && !isPhotoSaving && (
-          <p role="status" className="text-lg font-semibold text-primary">
-            Photo saved to your book.
-          </p>
-        )}
-        {currentChapter.photoUrl ? (
-          <div className="flex flex-col items-center gap-3">
-            <img
-              src={currentChapter.photoUrl}
-              alt="Chapter photo"
-              className="max-w-xs rounded-2xl border-2 border-border shadow-sm"
-            />
+      {!photoStory && (
+        <div className="flex flex-col items-center gap-4 pt-4 border-t border-border/40">
+          <h3 className="text-lg font-semibold text-foreground">
+            {simplified ? "Add a Photo" : "Add a Photo for This Chapter"}
+          </h3>
+          {isPhotoSaving && (
+            <p role="status" className="text-base flex items-center gap-2">
+              <Loader2 className="w-5 h-5 animate-spin" />
+              Uploading your photo — please keep this page open.
+            </p>
+          )}
+          {savedPhotoChapterId === currentChapter.id && !isPhotoSaving && (
+            <p role="status" className="text-lg font-semibold text-primary">
+              Photo saved to your book.
+            </p>
+          )}
+          {currentChapter.photoUrl ? (
+            <div className="flex flex-col items-center gap-3">
+              <img
+                src={currentChapter.photoUrl}
+                alt="Chapter photo"
+                className="max-w-xs rounded-2xl border-2 border-border shadow-sm"
+              />
+              <Button
+                variant="outline"
+                onClick={() => photoInputRef.current?.click()}
+                disabled={isBusy}
+                className="min-h-12 text-base"
+              >
+                <Camera className="w-4 h-4 mr-2" />
+                Replace Photo
+              </Button>
+            </div>
+          ) : (
             <Button
               variant="outline"
+              size="lg"
               onClick={() => photoInputRef.current?.click()}
               disabled={isBusy}
-              className="min-h-12 text-base"
+              className="text-base px-8 py-5 h-auto rounded-2xl"
             >
-              <Camera className="w-4 h-4 mr-2" />
-              Replace Photo
+              <Camera className="w-5 h-5 mr-2" />
+              Upload Photo
             </Button>
-          </div>
-        ) : (
-          <Button
-            variant="outline"
-            size="lg"
-            onClick={() => photoInputRef.current?.click()}
-            disabled={isBusy}
-            className="text-base px-8 py-5 h-auto rounded-2xl"
-          >
-            <Camera className="w-5 h-5 mr-2" />
-            Upload Photo
-          </Button>
-        )}
-        <input
-          ref={photoInputRef}
-          type="file"
-          accept="image/*"
-          onChange={handlePhotoUpload}
-          className="hidden"
-        />
-      </div>
+          )}
+          <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handlePhotoUpload}
+            className="hidden"
+          />
+        </div>
+      )}
 
       {advancedVisible && (
         <StoryContextEditor

@@ -63,6 +63,7 @@ export default function SharedFamilyStories() {
                   <p className="text-xs uppercase tracking-[0.16em] text-primary font-semibold">Story {String(index + 1).padStart(2, "0")}</p>
                   <h3 className="font-display text-2xl font-semibold mt-2">{story.chapterTitle || story.promptText}</h3>
                   {story.chapterSummary && <p className="text-sm text-muted-foreground mt-3">{story.chapterSummary}</p>}
+                  {story.photoCaption && <p className="mt-4 text-base leading-7 whitespace-pre-wrap">{story.photoCaption}</p>}
                   {story.mediaUrl && <audio controls preload="metadata" className="w-full mt-5"><source src={story.mediaUrl} />Your browser does not support audio playback.</audio>}
                   {story.transcript && <details className="mt-5 group"><summary className="cursor-pointer text-sm font-medium flex items-center gap-2"><Quote className="w-4 h-4 text-primary" />Read transcript</summary><p className="mt-3 text-sm leading-6 text-muted-foreground whitespace-pre-wrap">{story.transcript}</p></details>}
                 </div>

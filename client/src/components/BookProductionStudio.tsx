@@ -8,9 +8,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
+import { isDocumentedPhotoStory } from "@/lib/photoStoryPrint";
 
 type ProductionProject = { id: number; title: string; recipientName: string | null; coverTheme: string; dedicationTitle: string | null; dedicationText: string | null; printReviewAcknowledged: boolean };
-type ProductionChapter = { id: number; slotNumber: number; promptText: string; chapterTitle: string | null; chapterSummary: string | null; photoUrl: string | null; mediaUrl: string | null; transcript: string | null; status: string };
+type ProductionChapter = { id: number; slotNumber: number; promptText: string; chapterTitle: string | null; chapterSummary: string | null; photoUrl: string | null; photoCaption?: string | null; mediaUrl: string | null; transcript: string | null; status: string };
 const themes = [
   { id: "heritage", name: "Heritage", detail: "Warm ivory, burgundy, and antique gold", className: "from-[#3b0e0e] via-[#752a27] to-[#d0a75d]" },
   { id: "classic", name: "Classic", detail: "Ink blue and soft linen", className: "from-[#102840] via-[#315d7f] to-[#d6c9af]" },
@@ -36,11 +37,11 @@ export function BookProductionStudio({ project, chapters, onProjectUpdated, onCh
   const moveChapter = (index: number, direction: -1 | 1) => { const next = [...chapterOrder]; const target = index + direction; if (target < 0 || target >= next.length) return; [next[index], next[target]] = [next[target], next[index]]; setChapterOrder(next); };
   const saveSettings = () => updateProject.mutate({ id: project.id, coverTheme: coverTheme as "heritage" | "classic" | "modern" | "minimal" | "story", dedicationTitle: dedicationTitle.trim() || null, dedicationText: dedicationText.trim() || null });
   const applyTemplate = async () => { const pages = pagesQuery.data ?? []; if (!pages.length) { toast.message("Create a book page in Book Layout first, then return here to apply a template."); return; } try { await Promise.all(pages.map(page => updatePage.mutateAsync({ id: page.id, template: selectedTemplate }))); utils.bookPages.list.invalidate({ projectId: project.id }); toast.success(`${selectedTemplate[0].toUpperCase() + selectedTemplate.slice(1)} template applied to ${pages.length} page${pages.length === 1 ? "" : "s"}.`); } catch { toast.error("Could not apply template to every page."); } };
-  const completedStories = chapters.filter(chapter => chapter.photoUrl && chapter.mediaUrl && chapter.transcript).length;
+  const completedStories = chapters.filter(isDocumentedPhotoStory).length;
   const checklist = [
     { label: "A cover theme is selected", ready: Boolean(coverTheme) },
     { label: "A dedication has been written", ready: Boolean(dedicationTitle.trim() || dedicationText.trim()) },
-    { label: "Every chapter has a photo, recording, and transcript", ready: chapters.length > 0 && completedStories === chapters.length },
+    { label: "Every chapter has a photo and a written or transcribed story", ready: chapters.length > 0 && completedStories === chapters.length },
     { label: "Final chapter order is saved", ready: JSON.stringify(chapterOrder) === JSON.stringify(chapters.map(chapter => chapter.id)) },
   ];
   const activeTheme = themes.find(theme => theme.id === coverTheme) || themes[0];

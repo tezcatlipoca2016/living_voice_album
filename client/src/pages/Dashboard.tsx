@@ -18,11 +18,17 @@ import { ShareCenter } from "@/components/ShareCenter";
 import { TagManager } from "@/components/TagManager";
 import { AdminAccountDashboard } from "@/components/AdminAccountDashboard";
 import { FamilyRecordingMode } from "@/components/FamilyRecordingMode";
+import { PhotoStoryFlow } from "@/components/PhotoStoryFlow";
 import { RecordingRecoveryPanel } from "@/components/RecordingRecoveryPanel";
 import {
   readFamilyModePreference,
   saveFamilyModePreference,
 } from "@/lib/familyMode";
+import {
+  initialDashboardView,
+  isPhotoEntry,
+  PHOTO_LOGIN_PATH,
+} from "@/lib/photoEntryNavigation";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -58,10 +64,13 @@ import {
   Download,
   Share2,
   Tags,
+  Camera,
 } from "lucide-react";
 import { toast } from "sonner";
+import { Link } from "wouter";
 
 type View =
+  | "photos"
   | "overview"
   | "record"
   | "tracker"
@@ -81,17 +90,24 @@ type View =
 
 export default function Dashboard() {
   const { user, loading } = useAuth();
-  const [view, setView] = useState<View>("overview");
+  const [view, setView] = useState<View>("photos");
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(
     null
   );
   const [showNewProject, setShowNewProject] = useState(false);
+  const [showPhotoBook, setShowPhotoBook] = useState(false);
   const [newProjectTitle, setNewProjectTitle] = useState("");
   const [newProjectRecipient, setNewProjectRecipient] = useState("");
 
   const [familyMode, setFamilyMode] = useState(true);
   useEffect(() => {
-    if (user) setFamilyMode(readFamilyModePreference(user.id));
+    if (user) {
+      const family =
+        isPhotoEntry(window.location.search) ||
+        readFamilyModePreference(user.id);
+      setFamilyMode(family);
+      setView(initialDashboardView(window.location.search, family));
+    }
   }, [user?.id]);
   const utils = trpc.useUtils();
   const [selectedChapterId, setSelectedChapterId] = useState<
@@ -107,6 +123,8 @@ export default function Dashboard() {
   const recoveryBusyRef = useRef(false);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const creatingEntryRef = useRef(false);
+  const photoProjectIdRef = useRef<number | null>(null);
+  const creatingPhotoProjectRef = useRef<Promise<number> | null>(null);
   const handleBusyChange = useCallback((busy: boolean) => {
     captureBusyRef.current = busy;
     recordingBusyRef.current = busy || recoveryBusyRef.current;
@@ -121,7 +139,7 @@ export default function Dashboard() {
   const navigateView = useCallback((next: View) => {
     if (recordingBusyRef.current) {
       toast.info(
-        "Finish saving or discard your recording before leaving this view."
+        "Save or discard your photo, story edits, or recording before leaving this view."
       );
       return;
     }
@@ -130,11 +148,12 @@ export default function Dashboard() {
   const changeMode = (family: boolean) => {
     if (recordingBusyRef.current) {
       toast.info(
-        "Finish saving or discard your recording before switching modes."
+        "Save or discard your photo, story edits, or recording before switching modes."
       );
       return;
     }
     setFamilyMode(family);
+    if (family) setView("photos");
     setShowNewEntry(false);
     if (user && !saveFamilyModePreference(user.id, family)) {
       toast.info(
@@ -142,6 +161,16 @@ export default function Dashboard() {
       );
     }
   };
+
+  useEffect(() => {
+    if (!recordingBusy) return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
+  }, [recordingBusy]);
 
   const projectsQuery = trpc.projects.list.useQuery(undefined, {
     enabled: Boolean(user),
@@ -173,6 +202,9 @@ export default function Dashboard() {
     },
   });
   const createChapterMutation = trpc.chapters.create.useMutation();
+  // Separate from manual book creation: creating an upload destination must not
+  // change views or unmount the flow holding the selected file and retry state.
+  const createPhotoProjectMutation = trpc.projects.create.useMutation();
 
   const projects = projectsQuery.data ?? [];
   const chapters = chaptersQuery.data ?? [];
@@ -194,6 +226,63 @@ export default function Dashboard() {
       setSelectedProjectId(projects[0].id);
     }
   }, [projects, selectedProjectId]);
+
+  const ensurePhotoProject = useCallback(async (): Promise<number> => {
+    if (selectedProjectId !== null) return selectedProjectId;
+    if (photoProjectIdRef.current !== null) return photoProjectIdRef.current;
+    // A failed or unfinished list request is not evidence that the account has
+    // no books. Never turn a query failure into a new book.
+    if (projectsQuery.isError) {
+      throw new Error(
+        "Could not load your books. Try again before uploading a photo."
+      );
+    }
+    if (!projectsQuery.isSuccess) {
+      throw new Error(
+        "Your books are still loading. Please try again in a moment."
+      );
+    }
+    const existing = projectsQuery.data?.[0];
+    if (existing) {
+      setSelectedProjectId(existing.id);
+      return existing.id;
+    }
+    if (creatingPhotoProjectRef.current) return creatingPhotoProjectRef.current;
+    const creation = (async () => {
+      const project = await createPhotoProjectMutation.mutateAsync({
+        title: "Our Family Memories",
+      });
+      if (!project)
+        throw new Error(
+          "Your family book could not be created. Please try again."
+        );
+      // Remember the confirmed ID before any query refresh, so upload failures
+      // and concurrent calls continue using this same book.
+      photoProjectIdRef.current = project.id;
+      utils.projects.list.setData(undefined, current =>
+        current?.some(item => item.id === project.id)
+          ? current
+          : [...(current ?? []), project]
+      );
+      setSelectedProjectId(project.id);
+      setSelectedChapterId(undefined);
+      void utils.projects.list.invalidate();
+      return project.id;
+    })();
+    creatingPhotoProjectRef.current = creation;
+    try {
+      return await creation;
+    } finally {
+      creatingPhotoProjectRef.current = null;
+    }
+  }, [
+    selectedProjectId,
+    projectsQuery.isError,
+    projectsQuery.isSuccess,
+    projectsQuery.data,
+    createPhotoProjectMutation.mutateAsync,
+    utils,
+  ]);
 
   const handleAddEntry = async () => {
     if (
@@ -270,21 +359,157 @@ export default function Dashboard() {
         <div className="max-w-md text-center p-8">
           <BookHeart className="w-12 h-12 text-primary/40 mx-auto mb-4" />
           <h1 className="font-display text-2xl font-semibold text-foreground mb-2">
-            Please Sign In
+            Your photos and stories belong together.
           </h1>
           <p className="text-muted-foreground mb-6">
-            You need to be signed in to access your family legacy dashboard and
-            recording portal.
+            Sign in to save your family photos privately, then speak or type the
+            stories behind them. No book title or question setup needed.
           </p>
-          <Button
-            size="lg"
-            onClick={() => window.location.assign("/login")}
-            className="text-base rounded-xl"
-          >
-            Sign In to Continue
+          <Button asChild size="lg" className="text-base rounded-xl">
+            <Link href={PHOTO_LOGIN_PATH}>Sign in to save photos</Link>
           </Button>
         </div>
       </div>
+    );
+  }
+
+  // ─── Photo-first family view ───
+  if (view === "photos") {
+    return (
+      <DashboardLayout navigationBlocked={recordingBusy}>
+        <div className="flex flex-col gap-6 p-4 md:p-8">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-sm text-muted-foreground">
+                {selectedProject
+                  ? `Your book: ${selectedProject.title}`
+                  : "Your private family memories"}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                disabled={recordingBusy}
+                onClick={() => navigateView("overview")}
+              >
+                <BookOpen className="w-4 h-4 mr-2" />
+                All books
+              </Button>
+              <Button
+                variant="outline"
+                disabled={
+                  recordingBusy ||
+                  projectsQuery.isLoading ||
+                  projectsQuery.isError
+                }
+                onClick={() => {
+                  if (recordingBusyRef.current) return;
+                  setFamilyMode(true);
+                  if (selectedProjectId) navigateView("record");
+                  else {
+                    navigateView("overview");
+                    setShowNewProject(true);
+                  }
+                }}
+              >
+                <Mic className="w-4 h-4 mr-2" />
+                Tell a Story
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={recordingBusy}
+                onClick={() => {
+                  if (recordingBusyRef.current) return;
+                  changeMode(false);
+                  navigateView(selectedProjectId ? "record" : "overview");
+                }}
+              >
+                Advanced tools
+              </Button>
+              {user.role === "admin" && (
+                <Button
+                  variant="ghost"
+                  disabled={recordingBusy}
+                  onClick={() => navigateView("admin")}
+                >
+                  Account Audience
+                </Button>
+              )}
+            </div>
+          </div>
+
+          <PhotoStoryFlow
+            projectId={selectedProjectId ?? undefined}
+            chapters={chapters}
+            loading={
+              projectsQuery.isLoading ||
+              (projects.length > 0 && selectedProjectId === null) ||
+              (selectedProjectId !== null && chaptersQuery.isLoading)
+            }
+            error={
+              projectsQuery.isError
+                ? `Could not load your books: ${projectsQuery.error.message}`
+                : chaptersQuery.isError && selectedProjectId !== null
+                  ? chaptersQuery.error.message
+                  : undefined
+            }
+            ensureProject={ensurePhotoProject}
+            initialChapterId={selectedChapterId}
+            prompts={allPrompts}
+            onChaptersUpdated={refreshChapters}
+            onBusyChange={handleBusyChange}
+            disabled={recoveryBusy}
+            onRetry={() => {
+              if (projectsQuery.isError) void projectsQuery.refetch();
+              if (selectedProjectId !== null) void chaptersQuery.refetch();
+            }}
+          />
+
+          {selectedProject && (
+            <Button
+              variant="outline"
+              size="lg"
+              className="min-h-12 w-fit"
+              disabled={
+                recordingBusy ||
+                chaptersQuery.isLoading ||
+                chaptersQuery.isError
+              }
+              onClick={() => setShowPhotoBook(true)}
+            >
+              <BookOpen className="w-5 h-5 mr-2" />
+              Read Our Book
+            </Button>
+          )}
+          {selectedProject && (
+            <Dialog open={showPhotoBook} onOpenChange={setShowPhotoBook}>
+              <DialogContent
+                className="sm:max-w-5xl max-h-[90vh] overflow-y-auto"
+                aria-describedby={undefined}
+              >
+                <DialogHeader>
+                  <DialogTitle className="font-display text-2xl">
+                    Read Our Book
+                  </DialogTitle>
+                </DialogHeader>
+                <BookFlipbookPreview
+                  project={selectedProject}
+                  chapters={chapters}
+                />
+              </DialogContent>
+            </Dialog>
+          )}
+          <RecordingRecoveryPanel
+            ownerId={user.id}
+            projectId={selectedProjectId ?? undefined}
+            disabled={recordingBusy}
+            onSaved={() => {
+              void utils.chapters.list.invalidate();
+            }}
+            onBusyChange={handleRecoveryBusyChange}
+          />
+        </div>
+      </DashboardLayout>
     );
   }
 
@@ -411,16 +636,16 @@ export default function Dashboard() {
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
               <div className="space-y-2">
                 <p className="text-sm font-semibold uppercase tracking-wide text-primary">
-                  Family Recording Mode
+                  Your family photo stories
                 </p>
                 <h2 className="font-display text-2xl md:text-3xl font-semibold">
-                  More memories. Fewer buttons.
+                  Upload a photo. Tell its story.
                 </h2>
                 <p className="text-lg text-muted-foreground">
-                  Tell a Story · Add a Photo · Read Our Book
+                  Speak or type the memory behind it.
                 </p>
                 <p className="text-base text-muted-foreground">
-                  One question at a time, with big, easy-to-read controls.
+                  No book title or interview question needed to get started.
                 </p>
               </div>
               <div className="flex flex-col gap-3">
@@ -430,12 +655,11 @@ export default function Dashboard() {
                   disabled={recordingBusy}
                   onClick={() => {
                     changeMode(true);
-                    if (selectedProjectId) navigateView("record");
-                    else setShowNewProject(true);
+                    navigateView("photos");
                   }}
                 >
-                  <Mic className="w-5 h-5 mr-2" />
-                  Open Family Recording Mode
+                  <Camera className="w-5 h-5 mr-2" />
+                  Upload a Photo
                 </Button>
                 <Button
                   variant="outline"
@@ -507,7 +731,7 @@ export default function Dashboard() {
                       if (recordingBusyRef.current) return;
                       setSelectedProjectId(project.id);
                       setSelectedChapterId(undefined);
-                      navigateView("record");
+                      navigateView(familyMode ? "photos" : "record");
                     }}
                   >
                     <div className="flex items-start justify-between mb-4">
@@ -593,6 +817,15 @@ export default function Dashboard() {
                 )}
               </div>
             </div>
+            <Button
+              size="lg"
+              className="min-h-12 text-base"
+              disabled={recordingBusy}
+              onClick={() => navigateView("photos")}
+            >
+              <Camera className="w-5 h-5 mr-2" />
+              Upload a Photo
+            </Button>
             <Button
               variant="outline"
               size="lg"

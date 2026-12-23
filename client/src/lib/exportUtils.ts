@@ -3,6 +3,7 @@ export type ExportableChapter = {
   mediaUrl: string | null;
   transcript: string | null;
   chapterSummary: string | null;
+  photoCaption?: string | null;
 };
 
 export function filenamePart(value: string) {
@@ -11,7 +12,7 @@ export function filenamePart(value: string) {
 
 export function getExportEligibility<T extends ExportableChapter>(chapters: T[]) {
   return {
-    completedChapters: chapters.filter(chapter => Boolean(chapter.photoUrl || chapter.mediaUrl || chapter.transcript || chapter.chapterSummary)),
+    completedChapters: chapters.filter(chapter => Boolean(chapter.photoUrl || chapter.mediaUrl || chapter.transcript || chapter.chapterSummary || chapter.photoCaption)),
     audioChapters: chapters.filter(chapter => Boolean(chapter.mediaUrl)),
   };
 }

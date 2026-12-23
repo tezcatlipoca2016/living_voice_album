@@ -1,0 +1,1 @@
+{"routes":[{"path":"/","title":"Home"},{"path":"/how-it-works","title":"How It Works"},{"path":"/pricing","title":"Pricing"},{"path":"/login","title":"Sign In"},{"path":"/upgrade","title":"Upgrade"},{"path":"/share/:token","title":"Shared Family Stories"},{"path":"/dashboard","title":"Family Photo Stories"}]}
